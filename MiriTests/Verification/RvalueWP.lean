@@ -62,7 +62,9 @@ theorem indirect_copy (config : Config) (limits : ExecutionMachine.Limits)
     (padding : (ExecutionMachine.withValidation config limits).copy.hasPadding source.layout = .ok true)
     (sourceMemory : source.op = .indirect memorySource)
     (destMemory : forceAllocation (ExecutionMachine.projectionHooks config).place () destination
-      before = .ok memoryDest allocated) :
+      before = .ok memoryDest allocated)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     RvalueWP.actionPre
       (copyRuntimePlaceNoValidate (ExecutionMachine.projectionHooks config).place
         (ExecutionMachine.withValidation config limits).copy () source destination false)
@@ -70,10 +72,19 @@ theorem indirect_copy (config : Config) (limits : ExecutionMachine.Limits)
       wp (GlobalMemoryCopyMachine.typedCopy config.access config.addresses config.arithmetic
         config.projection.dynamic config.projection.dynamicFuel config.compiler.debugAssertions
         () ⟨memorySource, source.layout⟩ memoryDest) post onError allocated := by
-  simp only [copyRuntimePlaceNoValidate, compatible, padding, placeLift_ok,
+  have hTake : (ExecutionMachine.projectionHooks config).place.takePendingMoveDeinit = pure false := by
+    simp [ExecutionMachine.projectionHooks, ExecutionMachine.deinitEnabled, hDeinit, hAccess,
+      PlaceMachine.takePendingMoveDeinit]
+  have hBindPure : ∀ (m : RvalueM State Unit), (m >>= fun _ => pure ()) = m := by
+    intro m
+    funext s
+    simp only [bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure]
+    cases m s <;> rfl
+  simp only [copyRuntimePlaceNoValidate, compatible, padding, placeLift_ok, hTake,
     RvalueWP.actionPre_bind, RvalueWP.actionPre_pure, Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-    sourceMemory]
-  rw [RvalueWP.actionPre_ok destMemory, RvalueWP.canonical_memoryCopy, RvalueWP.actionPre_eq_wp]
+    sourceMemory, hBindPure]
+  rw [RvalueWP.actionPre_ok destMemory, RvalueWP.canonical_memoryCopy,
+    ExecutionMachine.withValidation_access config limits hDeinit, RvalueWP.actionPre_eq_wp]
 
 /-- The canonical driver passes the byte 2 to boolean decoding after the read.
 The UB continuation receives the resulting state, before any destination write. -/
@@ -97,7 +108,8 @@ theorem invalid_boolean_unary (config : Config) (limits : ExecutionMachine.Limit
       .ok ⟨.scalar (.fromScalarInt (ScalarInt.ofUInt8 2)), source.layout⟩ readState)
     (classifiedAsBool : config.scalar.classify () source.layout.ty readState =
       .ok .boolean classified)
-    (acceptError : onError (ScalarOps.scalarIntError (.invalidBool 2)) classified) :
+    (acceptError : onError (ScalarOps.scalarIntError (.invalidBool 2)) classified)
+    (hDeinit : config.deinitMovedPlace = false) :
     Triple (StepWP.Program.step (hooks := ExecutionMachine.stepHooks config limits)
         (allowed := fun _ _ => True) true)
       (· = before) post onError := by
@@ -115,6 +127,8 @@ theorem invalid_boolean_unary (config : Config) (limits : ExecutionMachine.Limit
   rw [RvalueWP.actionPre_ok placeOk]
   simp only [UnOp.homogeneous, ↓reduceIte]
   rw [RvalueWP.actionPre_ok operandOk]
+  rw [ExecutionMachine.withValidation_access (ExecutionMachine.withValidation config limits) limits hDeinit,
+    ExecutionMachine.withValidation_access config limits hDeinit]
   change RvalueWP.actionPre (PlaceMachine.readImmediate config.access source) _ onError reading
   rw [RvalueWP.actionPre_ok readOk, RvalueWP.actionPre_ok classifiedOk]
   simpa only [RvalueWP.scalarCheckPre, Immediate.toScalar, Except.mapError, invalid,
@@ -245,13 +259,15 @@ theorem aliased_read (config : Config) (limits : ExecutionMachine.Limits)
         ⟨⟨raced, some error⟩, failedRead.tree, .error (reprStr error)⟩
       let result := AllocationAccess.finishCheckedAccess false checked.rawMemory ref hook
       onError error {reading with machine :=
-        config.access.retainTouched {raced with memory := result.memory} result.touched}) :
+        config.access.retainTouched {raced with memory := result.memory} result.touched})
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     Triple (StepWP.Program.step (hooks := ExecutionMachine.stepHooks config limits)
         (allowed := fun _ _ => True) true)
       (· = before) post onError := by
   have readChecked (afterRead : RvalueImmTy Provenance → State → Prop) :
       wp (PlaceMachine.readImmediate config.access source) afterRead onError reading := by
-    rw [MemoryWP.readImmediate_iff,
+    rw [MemoryWP.readImmediate_iff config.access source afterRead onError reading hAccess,
       MemoryWP.scalarRead_resultPre_iff config.access source mplace primitive validRange
         afterRead onError reading checked indirect backend width]
     simp only [MemoryWP.CheckedPlaceAccess.pre, MemoryWP.memoryAccessPre, MemoryWP.policyPre,
@@ -281,6 +297,8 @@ theorem aliased_read (config : Config) (limits : ExecutionMachine.Limits)
   rw [RvalueWP.actionPre_ok projectedOk]
   simp only [UnOp.homogeneous, ↓reduceIte]
   rw [RvalueWP.actionPre_ok operandOk]
+  rw [ExecutionMachine.withValidation_access (ExecutionMachine.withValidation config limits) limits hDeinit,
+    ExecutionMachine.withValidation_access config limits hDeinit]
   change RvalueWP.actionPre (PlaceMachine.readImmediate config.access source) _ onError reading
   rw [RvalueWP.actionPre_eq_wp]
   exact readChecked _

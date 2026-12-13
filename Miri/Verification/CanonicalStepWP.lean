@@ -105,6 +105,14 @@ def statementPre (config : Config) (limits : Limits) (choice : C)
     wp (MachineHooks.storageLiveDyn checked.lifecycle.storage id .none) (fun _ => finish) onError before
   | .StorageDead id =>
     storageDeadPre checked.lifecycle.storage id finish onError before
+  | .Intrinsic (.CopyNonOverlapping args) =>
+    if ExecutionMachine.deinitEnabled checked && ExecutionMachine.hasMoveCopyArg args then
+      wp (ExecutionMachine.evalCopyNonOverlappingDeinit checked (ExecutionMachine.operandHooks checked)
+        (ExecutionMachine.memoryIntrinsicHooks checked) choice args) (fun _ => finish) onError before
+    else
+      wp (Intrinsics.evalNondivergingWith (ExecutionMachine.memoryIntrinsicHooks checked)
+        (fun c op => OperandMachine.evalOperand (ExecutionMachine.operandHooks checked) c op none)
+        choice (.CopyNonOverlapping args)) (fun _ => finish) onError before
   | .Intrinsic intrinsic =>
     wp (Intrinsics.evalNondivergingWith (ExecutionMachine.memoryIntrinsicHooks checked)
       (fun c op => OperandMachine.evalOperand (ExecutionMachine.operandHooks checked) c op none)
@@ -147,6 +155,19 @@ theorem statementPre_iff (config : Config) (limits : Limits) (choice : C)
   case StorageDead =>
     rw [statementPre, storageDeadPre_iff]
     exact effectWP_iff _ _ _ _
+  case Intrinsic intrinsic =>
+    cases intrinsic with
+    | CopyNonOverlapping args =>
+      simp only [statementPre, StepWP.statementStepPre, InstructionWP.statementPre,
+        ExecutionMachine.stepHooks, ExecutionMachine.evalNondivergingIntrinsic,
+        ExecutionMachine.operandHooks_deinitMovedPlace]
+      by_cases hCond : (ExecutionMachine.deinitEnabled (ExecutionMachine.withValidation config limits) &&
+          ExecutionMachine.hasMoveCopyArg args) = true
+      · simp only [hCond, ↓reduceIte]
+        exact effectWP_iff _ _ _ _
+      · simp only [hCond, Bool.false_eq_true, ↓reduceIte]
+        exact effectWP_iff _ _ _ _
+    | _ => exact effectWP_iff _ _ _ _
   all_goals
     exact effectWP_iff _ _ _ _
 
@@ -321,11 +342,15 @@ private def assertLift {A : Type} (result : Except StepError A) : MachineHooks.M
   | .error error => throw error
 
 @[spec] theorem canonical_callOperand (config : Config) (limits : Limits) (choice : C)
-    (operand : Miri.MIR.Operand) :
+    (operand : Miri.MIR.Operand)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     (ExecutionMachine.callHooks config limits).evalOperand choice operand =
       OperandMachine.evalOperand
-        (ExecutionMachine.operandHooks (ExecutionMachine.withValidation config limits)) choice operand none :=
-  rfl
+        (ExecutionMachine.operandHooks (ExecutionMachine.withValidation config limits)) choice operand none := by
+  have hOps : (ExecutionMachine.operandHooks (ExecutionMachine.withValidation config limits)).deinitMovedPlace = false := by
+    simp [ExecutionMachine.operandHooks, ExecutionMachine.deinitEnabled, ExecutionMachine.withValidation, hDeinit, hAccess]
+  simp [ExecutionMachine.callHooks, ExecutionCalls.make, hOps]
 
 @[spec] theorem canonical_callPlace (config : Config) (limits : Limits) (choice : C)
     (place : Place) (skipValidity : Bool) :

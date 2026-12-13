@@ -79,14 +79,17 @@ example [DecidableEq K] (config : PlaceMachine.AccessConfig K U) (operand : OpTy
     (checkedRead : checked.pre (fun selected =>
       resultPre config before
         (scalarReadAfterAccess (localMemoryLayout operand.layout) primitive config.runtime selected)
-        (fun value => post ⟨value.value, operand.layout⟩) onError)) :
+        (fun value => post ⟨value.value, operand.layout⟩) onError))
+    (deinit : config.deinitMovedPlace = false) :
     Triple (PlaceMachine.readImmediate config operand) (· = before) post onError := by
   vcgen
-  rename_i state entry
-  subst state
-  rw [immediateReadPre_iff, readImmediate_iff]
-  exact (scalarRead_resultPre_iff config operand mplace primitive validRange post onError before
-    checked indirect backend width).mpr checkedRead
+  · rename_i state entry
+    subst state
+    rw [immediateReadPre_iff config operand before post onError deinit,
+      readImmediate_iff config operand post onError before deinit]
+    exact (scalarRead_resultPre_iff config operand mplace primitive validRange post onError before
+      checked indirect backend width).mpr checkedRead
+  · exact deinit
 
 /-- A scalar-pair load reaches the same exact access stage and its two
 component reads use the resulting allocation. -/
@@ -104,20 +107,23 @@ example [DecidableEq K] (config : PlaceMachine.AccessConfig K U) (operand : OpTy
       resultPre config before
         (finishImmediateRead (finishRawOperandRead ⟨mplace, localMemoryLayout operand.layout⟩
           (readImmediateAfterAccess (localMemoryLayout operand.layout) config.runtime selected)))
-        (fun value => post ⟨value.value, operand.layout⟩) onError)) :
+        (fun value => post ⟨value.value, operand.layout⟩) onError))
+    (deinit : config.deinitMovedPlace = false) :
     Triple (PlaceMachine.readImmediate config operand) (· = before) post onError := by
   vcgen
-  rename_i state entry
-  subst state
-  have sized : (localMemoryLayout operand.layout).backendRepr.isUnsized = false := by
-    rw [backend]
-    rfl
-  have readable : isPrimitiveReadable (localMemoryLayout operand.layout).backendRepr = true := by
-    rw [backend]
-    rfl
-  rw [immediateReadPre_iff, readImmediate_iff]
-  exact (immediateRead_resultPre_iff config operand mplace post onError before
-    checked indirect sized readable).mpr checkedRead
+  · rename_i state entry
+    subst state
+    have sized : (localMemoryLayout operand.layout).backendRepr.isUnsized = false := by
+      rw [backend]
+      rfl
+    have readable : isPrimitiveReadable (localMemoryLayout operand.layout).backendRepr = true := by
+      rw [backend]
+      rfl
+    rw [immediateReadPre_iff config operand before post onError deinit,
+      readImmediate_iff config operand post onError before deinit]
+    exact (immediateRead_resultPre_iff config operand mplace post onError before
+      checked indirect sized readable).mpr checkedRead
+  · exact deinit
 
 /-- An indirect operand read retains the raw place fallback and can hand the
 resulting state to the physical copy path. -/

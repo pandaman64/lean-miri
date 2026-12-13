@@ -79,6 +79,7 @@ theorem callDispatchExhaustion (config : Config) (limits : ExecutionMachine.Limi
     (active : (calls config limits).getFrame before = .ok frame before)
     (place : (calls config limits).evalPlace () dest false before = .ok destination afterDest)
     (read : Call.evalCalleeAndArgs (calls config limits) () func args dest afterDest = .ok evaluated ready)
+    (hTemps : evaluated.tempAllocs.isEmpty = true)
     (budget : limits.callDispatch = 0)
     (classified : onError (.resourceExhaustion "call dispatch budget exhausted") ready) :
     Triple (StepWP.OutcomeStep.step (hooks := ExecutionMachine.stepHooks config limits)
@@ -86,7 +87,9 @@ theorem callDispatchExhaustion (config : Config) (limits : ExecutionMachine.Limi
   apply stepOfSelected config limits before frame loc block post onError current pc selected slot prepared
   simpa only [CanonicalStepWP.selectedTerminatorPre, opcode, CallWP.callPre,
     RvalueWP.actionPre_ok indexed, RvalueWP.actionPre_ok active, RvalueWP.actionPre_ok place,
-    RvalueWP.actionPre_ok read, budget, CallWP.dispatchPre] using classified
+    RvalueWP.actionPre_ok read, budget, CallWP.dispatchPre,
+    Call.deallocateTempArgs_empty (calls config limits) () evaluated.tempAllocs hTemps,
+    RvalueWP.actionPre_pure] using classified
 
 /-- A root tail call rejects after the raw pop. Dispatch and detached-frame
 cleanup are skipped, and the error handler receives the state after the pop. -/
@@ -95,6 +98,9 @@ theorem tailCallRootFailure (config : Config) (limits : ExecutionMachine.Limits)
     (func : Operand) (args : Array SpannedOperand) (span : SpanRef) (cleanup : Bool)
     (evaluated : EvaluatedCall Provenance O X (Miri.ABI.FnAbi TyId))
     (post : Bool → State → Prop) (onError : StepError → State → Prop)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false)
+    (hTemps : evaluated.tempAllocs.isEmpty = true)
     (current : before.stack.currentFrame? = some frame)
     (pc : frame.location = .mir loc) (selected : frame.body.basicBlocks[loc.block]? = some block)
     (slot : block.statements[loc.statementIndex]? = none)
@@ -110,8 +116,15 @@ theorem tailCallRootFailure (config : Config) (limits : ExecutionMachine.Limits)
     Triple (StepWP.OutcomeStep.step (hooks := ExecutionMachine.stepHooks config limits)
       (allowed := fun _ _ => True)) (· = before) post onError := by
   apply stepOfSelected config limits before frame loc block post onError current pc selected slot prepared
+  have hCallDeinit : (calls config limits).deinitMovedPlace = false := by
+    simp [calls, ExecutionMachine.callHooks, ExecutionCalls.make, ExecutionMachine.operandHooks,
+      ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, hDeinit, hAccess]
   simpa only [CanonicalStepWP.selectedTerminatorPre, opcode, CallWP.tailCallPre, CallWP.tailDispatchPre,
-    RvalueWP.actionPre_ok indexed, RvalueWP.actionPre_ok read, RvalueWP.actionPre_ok popped, root] using classified
+    RvalueWP.actionPre_ok indexed, RvalueWP.actionPre_ok read, hCallDeinit, Bool.false_eq_true, ↓reduceIte,
+    Call.cleanupTempArgsOnError_empty (calls config limits) () evaluated.tempAllocs hTemps,
+    Call.cleanupTempArgsOnError_empty (calls config limits) () (evaluated.tempAllocs ++ #[]) (by simpa using hTemps),
+    RvalueWP.actionPre_bind_fun, RvalueWP.actionPre_pure,
+    RvalueWP.actionPre_ok popped, root, RvalueWP.actionPre_throw] using classified
 
 /-- A direct item call with no arguments resolves its operand and compiler
 queries, prepares the callee frame, and passes the progress guard. -/
@@ -140,6 +153,8 @@ theorem callDirectItem (config : Config) (limits : ExecutionMachine.Limits)
     (item : (calls config limits).instanceKind fnInstance ready = .ok (.Item itemDef) ready)
     (computed : (calls config limits).fnAbiOfInstance () fnInstance #[] ready = .ok abi ready)
     (location : (calls config limits).requiresCallerLocation fnInstance ready = .ok false ready)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false)
     (ordinary : (calls config limits).isRustCall externAbi = false)
     (found : (calls config limits).findMirOrEvalFn () fnInstance abi #[] destination (some 1) .Unreachable ready =
       .ok (some (body, loadedInstance)) ready)
@@ -154,17 +169,21 @@ theorem callDirectItem (config : Config) (limits : ExecutionMachine.Limits)
     Triple (StepWP.OutcomeStep.step (hooks := ExecutionMachine.stepHooks config limits)
       (allowed := fun _ _ => True)) (· = before) post onError := by
   apply stepOfSelected config limits before frame loc block post onError current pc selected slot prepared
+  have hCallDeinit : (calls config limits).deinitMovedPlace = false := by
+    simp [calls, ExecutionMachine.callHooks, ExecutionCalls.make, ExecutionMachine.operandHooks,
+      ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, hDeinit, hAccess]
   have evaluated := CallWP.evalNoArgsItem (calls config limits) () func dest ready ready ready ready ready ready ready
-    ready operand externAbi definition genericArgs fnInstance itemDef abi false read signature kind resolved
+    ready operand externAbi definition genericArgs fnInstance itemDef abi false hCallDeinit read signature kind resolved
     item computed location
   simp only [CanonicalStepWP.selectedTerminatorPre, opcode, CallWP.callPre,
     RvalueWP.actionPre_ok indexed, RvalueWP.actionPre_ok active, RvalueWP.actionPre_ok place,
     RvalueWP.actionPre_ok evaluated, budget, ite_self]
   let request : CallRequest Provenance O X (Miri.ABI.FnAbi TyId) :=
-    ⟨.Instance fnInstance, externAbi, some abi, #[], false, destination, some 1, .Unreachable⟩
+    ⟨.Instance fnInstance, externAbi, some abi, #[], false, destination, some 1, .Unreachable, #[]⟩
   have direct (finish : State → Prop) :=
     CallWP.dispatchPre_item (calls config limits) () remaining request finish onError ready ready ready
-      fnInstance loadedInstance itemDef body abi rfl rfl item ordinary (by simpa only [request, ite_self] using found)
+      fnInstance loadedInstance itemDef body abi hCallDeinit rfl rfl rfl item ordinary
+      (by simpa only [request, ite_self] using found)
   rw [direct]
   have progress : (before.stack.frames.size == before.stack.frames.size - 1) = false :=
     beq_eq_false_iff_ne.mpr (by omega)
@@ -202,6 +221,8 @@ theorem nestedCanonicalPushError (config : Config) (limits : ExecutionMachine.Li
     (item : (calls config limits).instanceKind fnInstance ready = .ok (.Item itemDef) ready)
     (computed : (calls config limits).fnAbiOfInstance () fnInstance #[] ready = .ok abi ready)
     (location : (calls config limits).requiresCallerLocation fnInstance ready = .ok false ready)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false)
     (ordinary : (calls config limits).isRustCall externAbi = false)
     (found : (calls config limits).findMirOrEvalFn () fnInstance abi #[] destination (some 1) .Unreachable ready =
       .ok (some (body, loadedInstance)) ready)
@@ -222,13 +243,18 @@ theorem nestedCanonicalPushError (config : Config) (limits : ExecutionMachine.Li
     Triple (StepWP.OutcomeStep.step (hooks := ExecutionMachine.stepHooks config limits)
       (allowed := fun _ _ => True)) (· = before) post onError := by
   apply stepOfSelected config limits before frame loc block post onError current pc selected slot prepared
+  have hCallDeinit : (calls config limits).deinitMovedPlace = false := by
+    simp [calls, ExecutionMachine.callHooks, ExecutionCalls.make, ExecutionMachine.operandHooks,
+      ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, hDeinit, hAccess]
   have evaluated := CallWP.evalNoArgsItem (calls config limits) () func dest ready ready ready ready ready ready ready
-    ready operand externAbi definition genericArgs fnInstance itemDef abi false read signature kind resolved
+    ready operand externAbi definition genericArgs fnInstance itemDef abi false hCallDeinit read signature kind resolved
     item computed location
   simp only [CanonicalStepWP.selectedTerminatorPre, opcode, CallWP.callPre,
     RvalueWP.actionPre_ok indexed, RvalueWP.actionPre_ok active, RvalueWP.actionPre_ok place,
     RvalueWP.actionPre_ok evaluated, budget, ite_self]
-  rw [CallDispatchWP.canonicalDispatchPre_succ]
+  rw [CallDispatchWP.canonicalDispatchPre_succ (ExecutionMachine.withValidation config limits) limits
+    () remaining _ _ onError ready hDeinit
+    (by simp [ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, hDeinit, hAccess]) rfl]
   have issued :
       ((ExecutionMachine.withValidation (ExecutionMachine.withValidation config limits) limits).lifecycle
         |>.freshLocalsIdentity ready.machine) = (machine, identity) := fresh
@@ -423,26 +449,39 @@ theorem variadicCopyRestoresRetagMode (config : Config) (limits : ExecutionMachi
       .ok () firstCopied)
     (alloc : (calls config limits).allocateStack () arg.copyFnArg.layout firstCopied = .ok vararg allocated)
     (copy : (calls config limits).copyToMemory () arg.copyFnArg vararg allocated = .error error failed)
-    (trackedFailure : failed.machine.borrowTracker = some failedTracker) :
+    (trackedFailure : failed.machine.borrowTracker = some failedTracker)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false)
+    (hFirst : match firstArg with | .InPlace _ (some _) => False | _ => True)
+    (hArg : match arg with | .InPlace _ (some _) => False | _ => True) :
     wp (Call.initFrameArgumentsBody (calls config limits) () body false (some 1) #[firstArg, arg] #[firstAbi, abi] #[])
       post onError before ↔
       onError error
         { failed with machine.borrowTracker := some { failedTracker with retagMode := tracker.retagMode } } := by
   rw [← RvalueWP.actionPre_eq_wp, ← CallWP.frameArgumentsByLocalPre_eq_body
     (scope := CallWP.canonicalRetagPullback (ExecutionMachine.withValidation config limits) limits ())]
+  have hCallDeinit : (calls config limits).deinitMovedPlace = false := by
+    simp [calls, ExecutionMachine.callHooks, ExecutionCalls.make, ExecutionMachine.operandHooks,
+      ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, hDeinit, hAccess]
   have range : List.range' 0 2 = [0, 1] := rfl
-  simp [count, range, CallWP.frameArgumentsByLocalPre, CallWP.frameArgumentStepPre, CallWP.setSpanPre_eq_actionPre,
-    CallWP.vaListPre, CallWP.collectVarargsPre, CallWP.atPre, CallWP.canonicalRetagPullback,
-    RvalueWP.actionPre_ok foundSpan, RvalueWP.actionPre_ok setLocation, RvalueWP.actionPre_ok foundLayout,
-    RvalueWP.actionPre_ok storage, RvalueWP.actionPre_ok eval, RvalueWP.actionPre_ok force,
-    RvalueWP.retagModePullback, tracking, CallWP.allocateVarargsPre,
-    RvalueWP.actionPre_ok firstAlloc, RvalueWP.actionPre_ok firstCopy, RvalueWP.actionPre_ok alloc]
-  simp only [RvalueWP.actionPre, copy]
-  change (match failed.machine.borrowTracker with
-    | none => onError (.invalidProgram "borrow tracker removed during retag mode scope") failed
-    | some tracked => onError error
-        { failed with machine.borrowTracker := some { tracked with retagMode := tracker.retagMode } }) ↔ _
-  rw [trackedFailure]
+  rcases firstArg with op1 | ⟨p1, _ | _⟩
+  all_goals try contradiction
+  all_goals rcases arg with op2 | ⟨p2, _ | _⟩
+  all_goals try contradiction
+  all_goals
+    simp only [FnArg.copyFnArg] at firstAlloc firstCopy alloc copy
+    simp [count, range, CallWP.frameArgumentsByLocalPre, CallWP.frameArgumentStepPre, CallWP.setSpanPre_eq_actionPre,
+      CallWP.vaListPre, CallWP.collectVarargsPre, CallWP.atPre, CallWP.canonicalRetagPullback,
+      RvalueWP.actionPre_ok foundSpan, RvalueWP.actionPre_ok setLocation, RvalueWP.actionPre_ok foundLayout,
+      RvalueWP.actionPre_ok storage, RvalueWP.actionPre_ok eval, RvalueWP.actionPre_ok force,
+      RvalueWP.retagModePullback, tracking, CallWP.allocateVarargsPre, hCallDeinit, FnArg.copyFnArg,
+      RvalueWP.actionPre_ok firstAlloc, RvalueWP.actionPre_ok firstCopy, RvalueWP.actionPre_ok alloc]
+    simp only [RvalueWP.actionPre, copy]
+    change (match failed.machine.borrowTracker with
+      | none => onError (.invalidProgram "borrow tracker removed during retag mode scope") failed
+      | some tracked => onError error
+          { failed with machine.borrowTracker := some { tracked with retagMode := tracker.retagMode } }) ↔ _
+    rw [trackedFailure]
 
 #print axioms variadicCopyRestoresRetagMode
 

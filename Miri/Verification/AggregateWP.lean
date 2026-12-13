@@ -250,9 +250,14 @@ local notation "Config" => ExecutionMachine.Config K U C O X Host
 
 @[miri_rvalue, spec] theorem canonical_writeRepeat (config : Config)
     (limits : ExecutionMachine.Limits) (choice : C) (operand : Operand)
-    (dest : RuntimePlace Provenance) :
+    (dest : RuntimePlace Provenance)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     (ExecutionMachine.rvalueHooks config limits).writeRepeat choice operand dest =
-      writeRepeat (ExecutionMachine.aggregateHooks config limits) choice operand dest := rfl
+      writeRepeat (ExecutionMachine.aggregateHooks config limits) choice operand dest := by
+  have hFalse : ExecutionMachine.deinitEnabled (ExecutionMachine.withValidation config limits) = false := by
+    simp [ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, hDeinit, hAccess]
+  simp [ExecutionMachine.rvalueHooks, ExecutionMachine.aggregateHooks, hFalse]
 
 @[miri_rvalue, spec] theorem canonical_writeAggregate (config : Config)
     (limits : ExecutionMachine.Limits) (choice : C) (kind : AggregateKind)
@@ -289,11 +294,11 @@ The read's failure state and the subsequent decoding errors remain distinct. -/
     (post : Pointer (Option Provenance) → MachineHooks.State K U → Prop)
     (onError : StepError → MachineHooks.State K U → Prop) :
     actionPre ((ExecutionMachine.aggregateHooks config limits).readPointer choice source) post onError =
-      actionPre (PlaceMachine.readImmediate config.access source) (fun value =>
+      actionPre (PlaceMachine.readImmediate (ExecutionMachine.withValidation config limits).access source) (fun value =>
         scalarCheckPre (value.imm.toScalar.mapError ScalarOps.immediateError) (fun scalar =>
           scalarCheckPre (scalar.toPointer config.access.runtime.base |>.mapError ScalarOps.scalarError)
             post onError) onError) onError := by
-  change actionPre (PlaceMachine.readImmediate config.access source >>= fun value =>
+  change actionPre (PlaceMachine.readImmediate (ExecutionMachine.withValidation config limits).access source >>= fun value =>
     aggregateLift (value.imm.toScalar.mapError ScalarOps.immediateError) >>= fun scalar =>
       aggregateLift (scalar.toPointer config.access.runtime.base |>.mapError ScalarOps.scalarError))
       post onError = _
@@ -306,9 +311,9 @@ committed its access effects. -/
     (post : Scalar Provenance → MachineHooks.State K U → Prop)
     (onError : StepError → MachineHooks.State K U → Prop) :
     actionPre ((ExecutionMachine.aggregateHooks config limits).readScalar choice source) post onError =
-      actionPre (PlaceMachine.readImmediate config.access source) (fun value =>
+      actionPre (PlaceMachine.readImmediate (ExecutionMachine.withValidation config limits).access source) (fun value =>
         scalarCheckPre (value.imm.toScalar.mapError ScalarOps.immediateError) post onError) onError := by
-  change actionPre (PlaceMachine.readImmediate config.access source >>= fun value =>
+  change actionPre (PlaceMachine.readImmediate (ExecutionMachine.withValidation config limits).access source >>= fun value =>
     aggregateLift (value.imm.toScalar.mapError ScalarOps.immediateError)) post onError = _
   simp only [actionPre_bind_fun, aggregateLiftPre]
 

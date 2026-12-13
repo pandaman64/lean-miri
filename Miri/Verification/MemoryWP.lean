@@ -29,14 +29,15 @@ state from raw access. In particular, immediate initialization checks can
 fail after a successful allocation access. -/
 theorem readImmediate_iff [DecidableEq K] (config : Config) (operand : OpTy Provenance)
     (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
-    (before : State) :
+    (before : State) (deinit : config.deinitMovedPlace = false) :
     wp (PlaceMachine.readImmediate config operand) post onError before ↔
       resultPre config before
         (Miri.Interpreter.readImmediate before.machine.memory ⟨before.machine, none⟩ operand.op
           (localMemoryLayout operand.layout) config.runtime config.ghostMode config.globalKind
           config.globalHooks (PlaceMachine.accessHooks config) config.dynamicLayout)
         (fun value => post ⟨value.value, operand.layout⟩) onError := by
-  simp only [wp, WP.wpTrans, resultPre, PlaceMachine.readImmediate, get, getThe, MonadStateOf.get,
+  simp only [wp, WP.wpTrans, resultPre, PlaceMachine.readImmediate, deinit, Bool.not_false, ↓reduceIte,
+    get, getThe, MonadStateOf.get,
     EStateM.get, bind, Bind.bind, EStateM.bind, PlaceMachine.commit,
     PlaceMachine.finish, modify, modifyGet, MonadStateOf.modifyGet, EStateM.modifyGet]
   generalize Miri.Interpreter.readImmediate before.machine.memory ⟨before.machine, none⟩ operand.op
@@ -46,14 +47,14 @@ theorem readImmediate_iff [DecidableEq K] (config : Config) (operand : OpTy Prov
 
 @[spec low] theorem spec_readImmediate [DecidableEq K] (config : Config)
     (operand : OpTy Provenance) (post : RvalueImmTy Provenance → State → Prop)
-    (onError : StepError → State → Prop) :
+    (onError : StepError → State → Prop) (deinit : config.deinitMovedPlace = false) :
     Triple (PlaceMachine.readImmediate config operand)
       (fun before => resultPre config before
         (Miri.Interpreter.readImmediate before.machine.memory ⟨before.machine, none⟩ operand.op
           (localMemoryLayout operand.layout) config.runtime config.ghostMode config.globalKind
           config.globalHooks (PlaceMachine.accessHooks config) config.dynamicLayout)
         (fun value => post ⟨value.value, operand.layout⟩) onError) post onError :=
-  Triple.iff.mpr (fun before => (readImmediate_iff config operand post onError before).mpr)
+  Triple.iff.mpr (fun before => (readImmediate_iff config operand post onError before deinit).mpr)
 
 theorem readRaw_iff [DecidableEq K] (config : Config) (operand : OpTy Provenance)
     (post : ImmediateOrPlace Provenance → State → Prop) (onError : StepError → State → Prop)
@@ -767,10 +768,11 @@ def immediateReadPre [DecidableEq K] (config : Config) (operand : OpTy Provenanc
     finish ⟨before.machine.memory, ⟨before.machine, none⟩, none, .error .invalidPrimitiveRead⟩
 
 theorem immediateReadPre_iff [DecidableEq K] (config : Config) (operand : OpTy Provenance)
-    (before : State) (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (before : State) (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     immediateReadPre config operand before post onError ↔
       wp (PlaceMachine.readImmediate config operand) post onError before := by
-  rw [readImmediate_iff]
+  rw [readImmediate_iff config operand post onError before deinit]
   unfold immediateReadPre Miri.Interpreter.readImmediate
   dsimp only
   cases isPrimitiveReadable (localMemoryLayout operand.layout).backendRepr
@@ -844,10 +846,11 @@ theorem uninitWritePre_iff [DecidableEq K] (config : Config) (place : MPlaceTy P
   exact id
 
 @[spec high] theorem spec_readImmediate_symbolic [DecidableEq K] (config : Config)
-    (operand : OpTy Provenance) (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (operand : OpTy Provenance) (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     Triple (PlaceMachine.readImmediate config operand)
       (fun before => immediateReadPre config operand before post onError) post onError :=
-  Triple.iff.mpr (fun before => (immediateReadPre_iff config operand before post onError).mp)
+  Triple.iff.mpr (fun before => (immediateReadPre_iff config operand before post onError deinit).mp)
 
 @[spec high] theorem spec_writeMemory_symbolic [DecidableEq K] (config : Config)
     (later : MemoryOperandLayout → Bool) (value : Immediate Provenance)

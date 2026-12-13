@@ -173,13 +173,17 @@ theorem copy_zero_no_validate (access : ValidityMachine.Access K U)
     (abiOff : compiler.debugAbiCheck = fun _ _ => pure ())
     (compatible : copy.compatible unit unit = .ok true)
     (padding : copy.hasPadding unit = .ok true)
-    (noClocks : frame.extra.dataRace = none) :
+    (noClocks : frame.extra.dataRace = none)
+    (deinitOff : access.deinitMovedPlace = false) :
     copyRuntimePlaceNoValidate (ValidityMachine.placeHooks access allocation compiler) copy choice
       ⟨.immediate .uninit,unit⟩ (destination frames frame unit) false
       (current frames (withUnit frame .uninit (some unit)) machine) =
       .ok () (current frames (withUnit frame .uninit (some unit)) machine) := by
+  have takeDeinit : (ValidityMachine.placeHooks access allocation compiler).takePendingMoveDeinit = pure false := by
+    simp only [ValidityMachine.placeHooks, PlaceMachine.placeHooks, PlaceMachine.takePendingMoveDeinit, deinitOff]
+    rfl
   simp only [copyRuntimePlaceNoValidate, destination, compatible, placeLift_ok,
-    bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure, Bool.not_true,
+    takeDeinit, bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure, Bool.not_true,
     Bool.false_and, Bool.false_eq_true, ↓reduceIte, padding, Bool.not_false,
     sized, Bool.false_or, bne_self_eq_false]
   exact write_place_zero access allocation compiler choice frames frame machine unit sized

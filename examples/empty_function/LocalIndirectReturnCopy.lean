@@ -343,6 +343,7 @@ theorem unit (s : Static) (metadata : Metadata s) (profile : Profile s)
       ⟨.immediate .uninit,s.abi.ret.layout⟩ (destination frames frame id s.abi.ret.layout) true
       (LocalUnit.current frames frame machine) = .ok () (LocalUnit.current frames frame machine) := by
     simp only [copyRuntimePlaceNoValidate,destination,compatible,placeLift_ok,padding,
+      fields.takePendingMoveDeinit,
       bind,Bind.bind,EStateM.bind,pure,Pure.pure,EStateM.pure,metadata.unitSized,
       Bool.not_true,Bool.false_and,Bool.false_or,Bool.false_eq_true,↓reduceIte,bne_self_eq_false]
     exact written

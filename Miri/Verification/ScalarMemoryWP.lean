@@ -31,13 +31,15 @@ theorem scalarRead_access_iff [DecidableEq K] (config : Config) (before : State)
     (accessed : getPlaceAlloc before.machine.memory ⟨before.machine, none⟩
       ⟨mplace, localMemoryLayout operand.layout⟩ config.runtime config.ghostMode config.globalKind
       config.globalHooks (PlaceMachine.accessHooks config) config.dynamicLayout = access)
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     wp (PlaceMachine.readImmediate config operand) post onError before ↔
       resultPre config before
         (scalarReadAfterAccess (localMemoryLayout operand.layout) primitive config.runtime access)
         (fun value => post ⟨value.value, operand.layout⟩) onError := by
-  rw [readImmediate_iff, indirect, scalarRead_eq_afterAccess _ _
-    ⟨mplace, localMemoryLayout operand.layout⟩ _ _ _ _ _ _ primitive validRange backend width, accessed]
+  rw [readImmediate_iff config operand post onError before deinit, indirect,
+    scalarRead_eq_afterAccess _ _
+      ⟨mplace, localMemoryLayout operand.layout⟩ _ _ _ _ _ _ primitive validRange backend width, accessed]
 
 /-- Refine a typed scalar store to its mutation and commit continuation after
 the specified access from the initial machine state. -/

@@ -94,16 +94,21 @@ example (config : Config) (limits : ExecutionMachine.Limits)
       (ExecutionMachine.memoryIntrinsicHooks (ExecutionMachine.withValidation config limits))
       () source dest count true) (fun _ => InstructionWP.finishStatementResultPre
         (before.stack.frames.size - 1) (fun actual after => actual = true ∧ post () after) onError)
-      onError countRead) :
+      onError countRead)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     Triple (StepWP.Program.step (hooks := ExecutionMachine.stepHooks config limits)
         (allowed := fun _ _ => True) true)
       (· = before) post onError := by
+  have hDeinit' : ExecutionMachine.deinitEnabled (ExecutionMachine.withValidation config limits) = false := by
+    simp [ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, hDeinit, hAccess]
   vcgen
   rename_i state equal
   subst state
   refine ⟨⟨(), trivial⟩, ?_⟩
   rintro ⟨⟩ _
-  simp only [miri_rvalue, current, position, selected, statement, kind]
+  simp only [miri_rvalue, current, position, selected, statement, kind,
+    hDeinit', Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   simp only [Intrinsics.evalNondivergingWith, wp, WP.wpTrans, bind, Bind.bind, EStateM.bind,
     evalSource, evalDestination, evalCount]
   exact copy
@@ -135,10 +140,16 @@ example (config : Config) (limits : ExecutionMachine.Limits)
     (projectedOk : (callDictionary config limits).evalPlace () dest false framed =
       .ok destination projected)
     (calleeError : (callDictionary config limits).evalOperand () func projected = .error error failed)
-    (acceptError : onError error failed) :
+    (acceptError : onError error failed)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     Triple (StepWP.Program.step (hooks := ExecutionMachine.stepHooks config limits)
         (allowed := fun _ _ => True) true)
       (· = before) post onError := by
+  have hCallDeinit : (callDictionary config limits).deinitMovedPlace = false := by
+    simp [callDictionary, ExecutionMachine.callHooks, ExecutionCalls.make,
+      ExecutionMachine.operandHooks, ExecutionMachine.withValidation,
+      ExecutionMachine.deinitEnabled, hDeinit, hAccess]
   vcgen
   rename_i state equal
   subst state
@@ -147,8 +158,9 @@ example (config : Config) (limits : ExecutionMachine.Limits)
   simp only [miri_rvalue, current, position, selected, noStatement, terminator,
     CanonicalStepWP.terminatorPre, wp, WP.wpTrans, prepared]
   simp only [CanonicalStepWP.selectedTerminatorPre, kind, wp, WP.wpTrans,
-    CallWP.callPre_eq_wp, Call.evalCallTerminator, Call.evalCalleeAndArgs, bind, Bind.bind, EStateM.bind,
-    indexedOk, frameOk, projectedOk, calleeError]
+    CallWP.callPre_eq_wp, Call.evalCallTerminator, Call.evalCalleeAndArgs,
+    hCallDeinit, Bool.not_false, ↓reduceIte,
+    bind, Bind.bind, EStateM.bind, indexedOk, frameOk, projectedOk, calleeError]
   exact acceptError
 
 /-- Optional overflow checks still evaluate the assertion operand before
@@ -225,10 +237,16 @@ example (config : Config) (limits : ExecutionMachine.Limits)
       ((validated config limits).preemptionChoice ()) before = .ok () ready)
     (indexedOk : (callDictionary config limits).frameIndex ready = .ok index indexed)
     (calleeError : (callDictionary config limits).evalOperand () func indexed = .error error failed)
-    (acceptError : onError error failed) :
+    (acceptError : onError error failed)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     Triple (StepWP.Program.step (hooks := ExecutionMachine.stepHooks config limits)
         (allowed := fun _ _ => True) true)
       (· = before) post onError := by
+  have hCallDeinit : (callDictionary config limits).deinitMovedPlace = false := by
+    simp [callDictionary, ExecutionMachine.callHooks, ExecutionCalls.make,
+      ExecutionMachine.operandHooks, ExecutionMachine.withValidation,
+      ExecutionMachine.deinitEnabled, hDeinit, hAccess]
   vcgen
   rename_i state equal
   subst state
@@ -237,8 +255,9 @@ example (config : Config) (limits : ExecutionMachine.Limits)
   simp only [miri_rvalue, current, position, selected, noStatement, terminator,
     CanonicalStepWP.terminatorPre, wp, WP.wpTrans, prepared]
   simp only [CanonicalStepWP.selectedTerminatorPre, kind, wp, WP.wpTrans,
-    CallWP.tailCallPre_eq_wp, Call.evalTailCallTerminator, Call.evalCalleeAndArgs, bind, Bind.bind, EStateM.bind,
-    indexedOk, calleeError]
+    CallWP.tailCallPre_eq_wp, Call.evalTailCallTerminator, Call.evalCalleeAndArgs,
+    hCallDeinit, Bool.not_false, ↓reduceIte,
+    bind, Bind.bind, EStateM.bind, indexedOk, calleeError]
   exact acceptError
 
 end MiriTests.Verification.InstructionWP

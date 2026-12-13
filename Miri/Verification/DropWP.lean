@@ -42,7 +42,7 @@ def initDropPre (hooks : Hooks) (choice : C) (budget : Nat) (place : RuntimeStac
             actionPre (hooks.fakeUnitReturn choice) (fun ret =>
               CallWP.dispatchPre hooks choice post onError budget
                 ⟨.Instance instanceId, hooks.rustAbi, some abi, #[.Copy arg], false,
-                  ret, some target, unwind⟩) onError) onError) onError) onError) onError) onError
+                  ret, some target, unwind, #[]⟩) onError) onError) onError) onError) onError) onError
 
 theorem actionPre_initDrop (hooks : Hooks) (choice : C) (budget : Nat)
     (place : RuntimeStackPlace P) (original : CallInstance) (target : BasicBlockId)

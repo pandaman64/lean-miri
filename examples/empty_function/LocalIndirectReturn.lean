@@ -10,12 +10,15 @@ set_option linter.unusedSimpArgs false
 private theorem bound_copy (s : Static) (layout : LocalLayout) (dest : RuntimePlace Provenance)
     (equal : dest.layout = layout)
     (compatible : s.cfg.copy.compatible layout layout = .ok true)
-    (padding : s.cfg.copy.hasPadding layout = .ok true) (sized : layout.layout.isSized = true) :
+    (padding : s.cfg.copy.hasPadding layout = .ok true) (sized : layout.layout.isSized = true)
+    (boundPlace : (ExecutionMachine.projectionHooks (ExecutionMachine.withValidation s.cfg s.limits)).place =
+      s.cfg.projection.place) :
     copyRuntimePlace (ExecutionMachine.projectionHooks (ExecutionMachine.withValidation s.cfg s.limits)).place
       (ExecutionMachine.withValidation s.cfg s.limits).copy () ⟨.immediate .uninit,layout⟩ dest true =
       copyRuntimePlace s.cfg.projection.place s.cfg.copy () ⟨.immediate .uninit,layout⟩ dest true := by
   funext state
-  simp [ExecutionMachine.withValidation,ExecutionMachine.projectionHooks,TypedMachineBindings.bindValidation,
+  rw [boundPlace]
+  simp [ExecutionMachine.withValidation,TypedMachineBindings.bindValidation,
     copyRuntimePlace,copyRuntimePlaceNoValidate,equal,compatible,padding,sized,
     bind,Bind.bind,EStateM.bind,pure,Pure.pure,EStateM.pure]
 
@@ -41,7 +44,7 @@ private theorem bound_copy (s : Static) (layout : LocalLayout) (dest : RuntimePl
     rw [source.padding]
     simp [CompilerCopy.hasPadding,metadata.unitBackend,pure,Except.pure]
   have eq := bound_copy s s.abi.ret.layout (LocalIndirectReturnCopy.destination older caller id s.abi.ret.layout)
-    rfl compatible padding metadata.unitSized
+    rfl compatible padding metadata.unitSized (source.bound_place s.limits)
   have safe := LocalIndirectReturnCopy.unit s metadata profile remaining capacity positive older caller machine
     id slot memory atSlot live cache noClocks noMeta aligned noGhost shallow
   change MachineHooks.run (copyRuntimePlace _ _ () _ _ true) (LocalUnit.current older caller machine) = _

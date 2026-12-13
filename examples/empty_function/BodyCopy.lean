@@ -77,7 +77,7 @@ set_option linter.unusedSimpArgs false
     simp [CompilerCopy.hasPadding, metadata.unitBackend, pure, Except.pure]
   have written := BodyStep.copy_zero_no_validate s.cfg.access s.cfg.allocation s.cfg.compiler s.cfg.copy ()
     frames frame machine s.abi.ret.layout metadata.unitSized (dictionaries.debug.trans profile.debug)
-    (dictionaries.debugAbi profile.debug) compatible padding noClocks
+    (dictionaries.debugAbi profile.debug) compatible padding noClocks source.accessDeinitMovedPlace
   have valid := validate_unit s metadata profile remaining capacity positive frames frame machine noClocks noGhost shallow
   rw [source.projection] at valid ⊢
   unfold copyRuntimePlace
