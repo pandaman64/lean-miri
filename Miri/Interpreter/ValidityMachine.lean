@@ -104,6 +104,14 @@ def placeHooks [DecidableEq K] (access : Access K User)
       let validate ← enforceValidity
       PlaceMachine.writeMemory access (fun _ => validate) value place }
 
+theorem placeHooks_resolveLayout [DecidableEq K] {User C : Type}
+    (access : Access K User)
+    (allocation : PlaceMachine.AllocationConfig K (UserState User))
+    (compiler : Compiler K User C) (choice : C) (id : MIR.LocalId) :
+    (placeHooks access allocation compiler).resolveLayout choice id = compiler.layout choice id := by
+  unfold placeHooks compilerPolicy PlaceMachine.placeHooks
+  rfl
+
 /-- Actual byte/provenance/padding environment. Typed machine errors pass
 through the legacy allocation access boundary without being flattened into an
 unclassified string, and touched borrowed-global extras remain retained. -/

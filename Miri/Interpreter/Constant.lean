@@ -112,6 +112,40 @@ def constValueToOp (runtime : Input.RuntimeMetadata) (queries : ConstantValueQue
     (value : MIR.ConstValue) (ty : MIR.TyId) : ConstantM P E K H (OpTy P) :=
   valueToOpWithLayout runtime queries value ty none none
 
+/-- A sized integer constant is the immediate scalar of that width. Lookup and
+the width check do not read memory or call the pointer queries. -/
+theorem valueToOpWithLayout_scalarInt
+    {P E K H : Type} (runtime : Input.RuntimeMetadata)
+    (queries : ConstantValueQueries P E K H) (ty : MIR.TyId) (bits width : Nat)
+    (layout : LocalLayout) (state : ConstantState P E K H)
+    (looked : runtime.lookup ty = .ok layout)
+    (inRange : bits < 2 ^ 128) (narrow : width < 2 ^ 64)
+    (scalar : Scalar P)
+    (converted : Scalar.fromUInt (BitVec.ofNat 128 bits) (.ofBytes (UInt64.ofNat width)) = .ok scalar) :
+    valueToOpWithLayout runtime queries (.Scalar (.Int bits width)) ty none none state =
+      .ok (⟨.immediate (.scalar scalar), layout⟩ : OpTy P) state := by
+  unfold valueToOpWithLayout scalarValue size metadata liftResult
+  have small : (2 ^ 64 ≤ width) = false := by
+    simpa using Nat.not_le.mpr narrow
+  simp [looked, inRange, small, converted, bind, Bind.bind, EStateM.bind, pure, EStateM.pure,
+    throw, EStateM.throw, Except.mapError, if_false]
+
+/-- With no debug check, a supplied layout is used and the type is not looked up. -/
+theorem valueToOpWithLayout_scalarInt_known
+    {P E K H : Type} (runtime : Input.RuntimeMetadata)
+    (queries : ConstantValueQueries P E K H) (ty : MIR.TyId) (bits width : Nat)
+    (layout : LocalLayout) (state : ConstantState P E K H)
+    (inRange : bits < 2 ^ 128) (narrow : width < 2 ^ 64)
+    (scalar : Scalar P)
+    (converted : Scalar.fromUInt (BitVec.ofNat 128 bits) (.ofBytes (UInt64.ofNat width)) = .ok scalar) :
+    valueToOpWithLayout runtime queries (.Scalar (.Int bits width)) ty (some layout) none state =
+      .ok (⟨.immediate (.scalar scalar), layout⟩ : OpTy P) state := by
+  unfold valueToOpWithLayout scalarValue size metadata liftResult
+  have small : (2 ^ 64 ≤ width) = false := by
+    simpa using Nat.not_le.mpr narrow
+  simp [inRange, small, converted, bind, Bind.bind, EStateM.bind, pure, EStateM.pure,
+    throw, EStateM.throw, Except.mapError, if_false]
+
 /-- Connect subsequent memory access to source get_global_alloc/get_alloc_raw
 including initializer→before_access_global→adjust hooks and owned-only caching. -/
 def constantGetAllocRaw [DecidableEq K] (id : AllocId) (globalKind : Option K)

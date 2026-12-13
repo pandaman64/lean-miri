@@ -53,6 +53,23 @@ def localToOp (h : Hooks K User C) (c : C) (id : LocalId) (known : Option LocalL
     unless ← h.compiler.validationInProgress do MachineHooks.afterLocalRead id
   return ⟨op,layout⟩
 
+/-- A cached immediate local is returned in place. An idle validation check still
+runs the race hook, which keeps the state when the frame has no clocks. -/
+theorem localToOp_cachedImmediate
+    (h : Hooks K User C) (c : C) (id : MIR.LocalId) (layout : LocalLayout)
+    (value : Immediate Provenance) (state : State K User)
+    (frame : Frame Provenance LocalLayout MachineHooks.FrameExtra)
+    (current : MachineHooks.currentFrame state = .ok frame state)
+    (got : frame.getLocal id = .ok ⟨.live (.immediate value), some layout⟩)
+    (operand : frame.getLocalOperand id = .ok (.immediate value))
+    (sized : layout.layout.backendRepr.isUnsized = false)
+    (idle : h.compiler.validationInProgress state = .ok false state)
+    (quiet : MachineHooks.afterLocalRead id state = .ok () state) :
+    localToOp h c id none state = .ok ⟨.immediate value, layout⟩ state := by
+  unfold localToOp
+  simp only [bind, Bind.bind, EStateM.bind, current, stack, lift, got, Except.mapError, pure,
+    EStateM.pure, operand, sized, Bool.false_eq_true, ite_false, idle, Bool.not_false, quiet]
+
 def field (h : Hooks K User C) (c : C) (base : OpTy Provenance) (index : Nat) : M K User (OpTy Provenance) := do
   match base.op with
   | .immediate _ => projection (projectField (← h.compiler.projection c) base index)
@@ -61,6 +78,16 @@ def field (h : Hooks K User C) (c : C) (base : OpTy Provenance) (index : Nat) : 
     match projected.ref with
     | .memory memory => return ⟨.indirect memory,projected.layout⟩
     | .local .. => throw (.invalidProgram "indirect field projection became local")
+
+theorem field_immediate
+    (h : Hooks K User C) (c : C) (value : Immediate Provenance) (layout : LocalLayout)
+    (index : Nat) (cx : ProjectionCx Provenance) (result : OpTy Provenance)
+    (state : State K User)
+    (projected : h.compiler.projection c state = .ok cx state)
+    (ran : projectField cx ⟨.immediate value, layout⟩ index = .ok result) :
+    field h c ⟨.immediate value, layout⟩ index state = .ok result state := by
+  unfold field projection lift
+  simp [projected, ran, Except.mapError, bind, Bind.bind, EStateM.bind, pure, EStateM.pure]
 
 def project (h : Hooks K User C) (c : C) (base : OpTy Provenance) (elem : ProjectionElem) : M K User (OpTy Provenance) := do
   if let .Field index _ := elem then return ← field h c base index
@@ -86,6 +113,13 @@ def project (h : Hooks K User C) (c : C) (base : OpTy Provenance) (elem : Projec
       projection (projectIndex cx base index)
     | _ => projection (Miri.Interpreter.project cx base elem)
 
+theorem project_field
+    (h : Hooks K User C) (c : C) (base : OpTy Provenance) (index : Nat) (ty : MIR.TyId)
+    (result : OpTy Provenance) (state : State K User)
+    (ran : field h c base index state = .ok result state) :
+    project h c base (.Field index ty) state = .ok result state := by
+  simp [project, ran]
+
 def evalPlaceToOp (h : Hooks K User C) (c : C) (place : Place) (known : Option LocalLayout) : M K User (OpTy Provenance) := do
   let mut op ← localToOp h c place.localId (if place.projection.isEmpty then known else none)
   for elem in place.projection do op ← project h c op elem
@@ -101,4 +135,21 @@ def evalOperand (h : Hooks K User C) (c : C) (operand : MIR.Operand) (known : Op
     let value ← h.runtimeChecks c checks
     let layout ← h.boolLayout c
     return ⟨.immediate (.scalar (.fromBool value)),layout⟩
+
+/-- One field projection is a local read, that projection, and the place check. -/
+theorem evalOperand_moveField
+    (h : Hooks K User C) (c : C) (id : MIR.LocalId) (index : Nat) (ty : MIR.TyId)
+    (base result : OpTy Provenance) (state : State K User)
+    (readLocal : localToOp h c id none state = .ok base state)
+    (projected : project h c base (.Field index ty) state = .ok result state)
+    (check : h.checkPlaceType c ⟨id, #[.Field index ty]⟩ result state = .ok () state) :
+    evalOperand h c (.Move ⟨id, #[.Field index ty]⟩) none state = .ok result state := by
+  simp [evalOperand, evalPlaceToOp, readLocal, projected, check, bind, Bind.bind, EStateM.bind,
+    pure, EStateM.pure, Array.isEmpty]
+
+theorem evalOperand_constant (h : Hooks K User C) (c : C) (value : MIR.ConstOperand)
+    (known : Option LocalLayout) (state : MachineHooks.State K User) :
+    evalOperand h c (.Constant value) known state = h.constant c value known state := by
+  simp [evalOperand]
+
 end Miri.Interpreter.OperandMachine

@@ -73,6 +73,11 @@ def setControl (control : TerminatorMachine.Control Instant)
     getControl (setControl control u) = control := by
   simp only [getControl,setControl,TerminatorControl.view_fromView]
 
+theorem setControl_ghost (control : TerminatorMachine.Control Instant)
+    (u : User Os R P H D O Aff B Poll Instant System Native Profiler) :
+    (setControl control u).payload.ghost = u.payload.ghost := by
+  simp [setControl]
+
 def controlAccess : ControlAccess (Host Poll Instant System H D O Native Profiler) Instant where
   get := fun host => TerminatorControl.view host.control host.clock
   put := fun value host => {host with clock := value.monotonic, control := TerminatorControl.fromView value}

@@ -83,6 +83,20 @@ def compiler
    validate
    willValidateMemory := fun _ => options.validation != .No}
 
+theorem compiler_layout
+    (p : CompilerProviders.Prepared) (options : Options)
+    (access : ValidityMachine.Access MiriMemoryKind (EvalCoreMachine.Stored Os R P H D O Aff B Host))
+    (pointers : PointerMachine.Hooks MiriMemoryKind
+      (ValidityMachine.Control (EvalCoreMachine.Stored Os R P H D O Aff B Host)))
+    (vtable : VTableHooks Provenance (State Os R P H D O Aff B Host) C F A)
+    (checkPlaceType : C → MIR.Place → RuntimePlace Provenance →
+      MachineHooks.M MiriMemoryKind (User Os R P H D O Aff B Host) Unit)
+    (validate : C → RuntimePlace Provenance →
+      MachineHooks.M MiriMemoryKind (User Os R P H D O Aff B Host) Unit)
+    (choice : C) (id : LocalId) :
+    (compiler p options access pointers vtable checkPlaceType validate).layout choice id =
+      CompilerFrameContext.computeLocalLayout p id := rfl
+
 /-- Complete projection dictionary, including stateful runtime array interning,
 physical vtable alignment and actual optimized-local reads. -/
 def projection

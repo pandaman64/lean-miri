@@ -43,6 +43,10 @@ structure RvalueHooks (Prov S C V : Type) where
 private def assertRvalueLayout (actual expected : TyAndLayout MIR.TyId) : RvalueM S Unit :=
   if actual == expected then pure () else throw (.invalidProgram "rvalue result layout mismatch")
 
+theorem assertRvalueLayout_same {S : Type} (layout : TyAndLayout MIR.TyId) :
+    assertRvalueLayout (S := S) layout layout = pure () := by
+  simp [assertRvalueLayout, beq_self_eq_true]
+
 /-- Destination evaluation is always first, with the source's skip-validity flag.
 No hook has a default implementation or a default successful outcome. -/
 def evalRvalueIntoPlace (h : RvalueHooks P S C V) (choice : C)

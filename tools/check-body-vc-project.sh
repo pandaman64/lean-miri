@@ -29,7 +29,7 @@ checked = checked.replace("\nend Safety\n", """
 open Lean Elab Command in
 run_cmd do
   let allowed := [``propext, ``Quot.sound, ``Classical.choice, ``Safety.safe]
-  for name in [``Safety.safeExecution, ``Safety.safeFromRoot, ``Safety.safeFromRoot'] do
+  for name in [``Safety.safeExecution, ``Safety.safeFromRoot] do
     let axioms ← collectAxioms name
     unless axioms.contains ``Safety.safe do
       throwError "{name} does not use Safety.safe"

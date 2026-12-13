@@ -123,6 +123,42 @@ def operandHooks [DecidableEq K] (h : Config K U C O X Host) : OperandMachine.Ho
     checkPlaceType := fun c place value => do
       if h.compiler.debugAssertions then h.operands.checkPlaceType c place value}
 
+theorem operandHooks_constant [DecidableEq K] (config : Config K U C O X Host) :
+    (operandHooks config).constant = config.operands.constant := by
+  simp [operandHooks, operandBase]
+
+/-- Validation keeps the caller's projection, validation flag and debug flag. -/
+theorem withValidation_compiler [DecidableEq K]
+    (config : Config K U C O X Host) (limits : Limits) :
+    (withValidation config limits).compiler.projection = config.compiler.projection ∧
+      (withValidation config limits).compiler.validationInProgress =
+        config.compiler.validationInProgress ∧
+      (withValidation config limits).compiler.debugAssertions =
+        config.compiler.debugAssertions ∧
+      (withValidation config limits).ignoreOptionalOverflowChecks =
+        config.ignoreOptionalOverflowChecks := by
+  simp [withValidation, TypedMachineBindings.bindValidation]
+
+/-- Operand evaluation sees the caller's projection and validation flag. -/
+theorem operandHooks_compiler [DecidableEq K]
+    (config : Config K U C O X Host) (limits : Limits) :
+    (operandHooks (withValidation config limits)).compiler.projection =
+      config.compiler.projection ∧
+      (operandHooks (withValidation config limits)).compiler.validationInProgress =
+        config.compiler.validationInProgress := by
+  simp [operandHooks, operandBase, withValidation, TypedMachineBindings.bindValidation]
+
+/-- With assertions off, a projected operand is not type-checked again. -/
+theorem operandHooks_check_off [DecidableEq K]
+    (config : Config K U C O X Host) (limits : Limits)
+    (off : config.compiler.debugAssertions = false)
+    (choice : C) (place : MIR.Place) (value : OpTy Provenance) (state : State K U) :
+    (operandHooks (withValidation config limits)).checkPlaceType choice place value state =
+      .ok () state := by
+  have debug : (withValidation config limits).compiler.debugAssertions = false := by
+    simpa [withValidation, TypedMachineBindings.bindValidation] using off
+  simp [operandHooks, operandBase, debug, pure, EStateM.pure]
+
 private def mutableAccess [DecidableEq K] (h : Config K U C O X Host) (c : C) (dest : Value) : M K U Unit := do
   let .memory memory := dest.ref | throw (.invalidProgram "repeat mutable access requires memory")
   let layout ← DynamicLayout.sizeAndAlignFromMeta h.projection.dynamic c h.projection.dynamicFuel memory.metadata dest.layout
@@ -350,6 +386,22 @@ abbrev terminatorHooks [DecidableEq K] (h : Config K U C O X Host) (limits : Lim
     ignoreOptionalOverflowChecks := fun _ => h.ignoreOptionalOverflowChecks
     readAssertCondition := fun c op => MachineHooks.run do lift ((← scalar (← read c op)).toBool.mapError ScalarOps.scalarError)
     assertPanic := fun c message unwind => MachineHooks.run (Panic.assertPanic panic c message unwind) }
+
+/-- A boolean scalar operand makes the assert condition that same boolean. -/
+theorem terminatorHooks_readAssert_bool [DecidableEq K]
+    (config : Config K U C O X Host) (limits : Limits) (choice : C)
+    (op : MIR.Operand) (bit : Bool) (field : LocalLayout) (entry : State K U)
+    (evaluated : OperandMachine.evalOperand (operandHooks (withValidation config limits))
+      choice op none entry =
+      .ok ⟨.immediate (.scalar (Scalar.fromBool (Prov := Provenance) bit)), field⟩ entry)
+    (readImm : PlaceMachine.readImmediate (withValidation config limits).access
+      ⟨.immediate (.scalar (Scalar.fromBool (Prov := Provenance) bit)), field⟩ entry =
+      .ok ⟨.scalar (Scalar.fromBool (Prov := Provenance) bit), field⟩ entry)
+    (converted : (Scalar.fromBool (Prov := Provenance) bit).toBool = .ok bit) :
+    (terminatorHooks config limits).readAssertCondition choice op entry = (entry, .ok bit) := by
+  unfold terminatorHooks scalar lift
+  simp [MachineHooks.run, Call.run, evaluated, readImm, Immediate.toScalar, converted,
+    Except.mapError, bind, Bind.bind, EStateM.bind, pure, EStateM.pure]
 
 /-- The memory callbacks used by nondiverging MIR intrinsics. -/
 abbrev memoryIntrinsicHooks [DecidableEq K] (h : Config K U C O X Host) :

@@ -34,6 +34,15 @@ structure LocalState (Prov Layout : Type) where
   layout : Option Layout
   deriving DecidableEq, Repr
 
+namespace LocalState
+
+/-- `storage_live` on a sized slot with no cached layout: an immediate
+uninitialized value, layout still uncached. -/
+def isLiveUninit (state : LocalState Prov Layout) : Prop :=
+  state.value = .live (.immediate .uninit) ∧ state.layout = none
+
+end LocalState
+
 inductive LocalStateError where
   | deadLocal
   deriving DecidableEq, Repr

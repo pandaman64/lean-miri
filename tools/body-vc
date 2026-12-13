@@ -313,15 +313,19 @@ variable {K U C O X Host : Type} [DecidableEq K]
 local notation "State" => MachineHooks.State K U
 local notation "Config" => ExecutionMachine.Config K U C O X Host
 
-/-- The machine configurations and prepared entry states covered by `safe`.
-The initial definition only requires the current frame to be the selected root
-at `bb0[0]`. Arbitrary configurations and machine states do not satisfy the safety
-VC in general, so narrow this definition to the admitted configurations, arguments,
-memory and borrow-tracker states before proving `safe`. -/
+/-- Prepared entries of the selected root. The current frame is that root at
+`bb0[0]`, and every local made live by `pushStackFrameDone` — the return
+place and each variable or temporary with no storage annotation — is an
+uncached uninitialized immediate. Configurations, memory and borrow-tracker
+state are still arbitrary, so narrow those before proving `safe`. -/
 def Domain (_config : Config) (_limits : ExecutionMachine.Limits) (entry : State) : Prop :=
   match loaded with
   | .error _ => False
-  | .ok program => WholeBodyWP.entryMatchesLoaded program.root entry
+  | .ok program => ∃ frame, entry.stack.currentFrame? = some frame ∧
+      frame.bodyIdentity = program.root.identity ∧
+      frame.body = program.root.body ∧
+      frame.location = .mir ⟨0, 0⟩ ∧
+      @ENTRY_LOCALS@
 
 /-- Safety of the selected root: from every admitted prepared entry, every permitted
 finite execution of the call is free of undefined behavior. -/
@@ -342,11 +346,8 @@ theorem safeExecution (config : Config) (limits : ExecutionMachine.Limits) (entr
   (safetySpec config limits (fun _ _ => True) entry program selected).mp
     (safe config limits entry domain)
 
--- `safeFromRoot` and `safeFromRoot'` state the same bridge from root preparation
--- to `Domain` in two forms. Keep one of them once the preferred form is decided.
-
-/-- Safety before root-call preparation, assuming that preparation either reaches an
-admitted entry or fails without UB. -/
+/-- Safety before root-call preparation. Preparation either reaches an admitted
+entry or fails without UB. -/
 theorem safeFromRoot (config : Config) (limits : ExecutionMachine.Limits) (launch : C)
     (arguments : Array (RvalueImmTy Miri.Memory.Provenance))
     (destination : Option (MPlaceTy Miri.Memory.Provenance)) (span : Miri.MIR.SpanRef)
@@ -366,24 +367,6 @@ theorem safeFromRoot (config : Config) (limits : ExecutionMachine.Limits) (launc
     · simpa only [requiredForEveryChoiceAt, requiredAt, selected] using
         safe config limits _ prepared
     · exact prepared
-
-/-- `safeFromRoot` with the preparation outcome split into its success and error cases. -/
-theorem safeFromRoot' (config : Config) (limits : ExecutionMachine.Limits) (launch : C)
-    (arguments : Array (RvalueImmTy Miri.Memory.Provenance))
-    (destination : Option (MPlaceTy Miri.Memory.Provenance)) (span : Miri.MIR.SpanRef)
-    (initial : State)
-    (prepared : match loaded with
-      | .error _ => False
-      | .ok program =>
-        match BodyVCGen.prepareRoot config limits program launch arguments destination span initial with
-        | .ok _ entry => Domain config limits entry
-        | .error error _ => RunLoop.reportsUB error = false) :
-    requiredFromRoot config limits launch arguments destination span (fun _ _ => True) initial := by
-  apply safeFromRoot
-  split at prepared
-  · exact prepared.elim
-  · simp only [wp, WP.wpTrans]
-    split <;> rename_i result <;> rw [result] at prepared <;> exact prepared
 
 end
 
@@ -408,14 +391,34 @@ name = "Safety"
 """
 
 
-def write_project(project, name, root, force):
+def entry_locals(document, root_index):
+    """Locals `pushStackFrameDone` makes live: `_0`, plus vars and temps with no storage annotation."""
+    body = document["bodies"][root_index]
+    kinds = document["statement_kinds"]
+    annotated = set()
+    for block in body["basic_blocks"]:
+        for statement in block["statements"]:
+            kind = kinds[statement["kind"]]
+            if kind["variant"] in ("StorageLive", "StorageDead"):
+                annotated.add(kind["local"])
+    live = [0]
+    for local_id in range(len(body["locals"])):
+        if local_id > body["arg_count"] and local_id not in annotated:
+            live.append(local_id)
+    live = list(dict.fromkeys(local_id for local_id in live if local_id < len(body["locals"])))
+    if not live:
+        return "True"
+    return " ∧\n      ".join(f"frame.localIsLiveUninit {local_id}" for local_id in live)
+
+
+def write_project(project, name, root, entry, force):
     (project / "lakefile.toml").write_text(lakefile_source(name, os.path.relpath(REPO, project)))
     shutil.copyfile(REPO / "lean-toolchain", project / "lean-toolchain")
     safety = project / "Safety.lean"
     if safety.exists() and not force:
         print(f"Kept existing {safety}; pass --force to overwrite it")
     else:
-        safety.write_text(SAFETY_SOURCE.replace("@ROOT@", lean_string(root)))
+        safety.write_text(SAFETY_SOURCE.replace("@ROOT@", lean_string(root)).replace("@ENTRY_LOCALS@", entry))
 
 
 def main():
@@ -480,7 +483,9 @@ def main():
         temporary_mir.replace(mir)
         output.write_text(vc_source(mir, metadata))
         if project:
-            write_project(project, crate, metadata["root"], args.force)
+            document = json.loads(mir.read_text())
+            write_project(project, crate, metadata["root"],
+                          entry_locals(document, metadata["rootIndex"]), args.force)
         print(f"VC generation and artifact writing: {time.perf_counter() - start:.3f} s", flush=True)
 
     if not args.no_check:
