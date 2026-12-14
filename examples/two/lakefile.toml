@@ -1,0 +1,13 @@
+name = "two"
+version = "0.1.0"
+defaultTargets = ["ProveSafety"]
+
+[[require]]
+name = "«lean-miri»"
+path = "../.."
+
+[[lean_lib]]
+name = "TwoVcGenerated"
+
+[[lean_lib]]
+name = "ProveSafety"
