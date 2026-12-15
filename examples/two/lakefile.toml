@@ -1,13 +1,13 @@
 name = "two"
 version = "0.1.0"
-defaultTargets = ["ProveSafety"]
+defaultTargets = ["Safety"]
 
 [[require]]
 name = "«lean-miri»"
 path = "../.."
 
 [[lean_lib]]
-name = "TwoVcGenerated"
+name = "Generated"
 
 [[lean_lib]]
-name = "ProveSafety"
+name = "Safety"
