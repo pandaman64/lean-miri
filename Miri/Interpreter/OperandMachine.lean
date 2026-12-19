@@ -175,20 +175,23 @@ def evalOperand (h : Hooks K User C) (c : C) (operand : MIR.Operand) (known : Op
     let layout ← h.boolLayout c
     return ⟨.immediate (.scalar (.fromBool value)),layout⟩
 
-/-- One field projection is a local read, that projection, and the place check. -/
+/-- One field projection is a local read, that projection, and the place check.
+`Move` matches that path when moved places are not deinitialized. -/
 theorem evalOperand_moveField
     (h : Hooks K User C) (c : C) (id : MIR.LocalId) (index : Nat) (ty : MIR.TyId)
     (base result : OpTy Provenance) (state : State K User)
+    (deinit : h.deinitMovedPlace = false)
     (readLocal : localToOp h c id none state = .ok base state)
     (projected : project h c base (.Field index ty) state = .ok result state)
     (check : h.checkPlaceType c ⟨id, #[.Field index ty]⟩ result state = .ok () state) :
     evalOperand h c (.Move ⟨id, #[.Field index ty]⟩) none state = .ok result state := by
-  simp [evalOperand, evalPlaceToOp, readLocal, projected, check, bind, Bind.bind, EStateM.bind,
-    pure, EStateM.pure, Array.isEmpty]
+  simp [evalOperand, evalPlaceToOp, deinit, Bool.not_false, readLocal, projected, check, bind,
+    Bind.bind, EStateM.bind, pure, EStateM.pure, Array.isEmpty]
 
 theorem evalOperand_constant (h : Hooks K User C) (c : C) (value : MIR.ConstOperand)
-    (known : Option LocalLayout) (state : MachineHooks.State K User) :
+    (known : Option LocalLayout) (state : MachineHooks.State K User)
+    (deinit : h.deinitMovedPlace = false) :
     evalOperand h c (.Constant value) known state = h.constant c value known state := by
-  simp [evalOperand]
+  simp [evalOperand, deinit]
 
 end Miri.Interpreter.OperandMachine

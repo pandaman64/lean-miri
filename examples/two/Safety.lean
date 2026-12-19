@@ -1208,21 +1208,43 @@ theorem rvalueHooks_use (config : Config) (limits : ExecutionMachine.Limits) :
   simp [ExecutionMachine.rvalueHooks, ExecutionMachine.projectionHooks, ExecutionMachine.withValidation]
 
 /-- Validation keeps the caller's copy queries and installs the raw place read. -/
-theorem validated_copy_query (config : Config) (limits : ExecutionMachine.Limits) :
+theorem validated_copy_query (config : Config) (limits : ExecutionMachine.Limits)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let checked := ExecutionMachine.withValidation
       (ExecutionMachine.withValidation config limits) limits
     checked.copy.compatible = config.copy.compatible ∧
       checked.copy.hasPadding = config.copy.hasPadding ∧
       checked.copy.readRaw = (fun _ => PlaceMachine.readRaw config.access) := by
-  simp [ExecutionMachine.withValidation, TypedMachineBindings.bindValidation]
+  intro checked
+  have once := ExecutionMachine.withValidation_access config limits configDeinit
+  have kept : (ExecutionMachine.withValidation config limits).deinitMovedPlace = false := by
+    simp [ExecutionMachine.withValidation, configDeinit]
+  have twice := ExecutionMachine.withValidation_access
+    (ExecutionMachine.withValidation config limits) limits kept
+  have accessEq := twice.trans once
+  refine And.intro ?_ (And.intro ?_ ?_)
+  · simp [checked, ExecutionMachine.withValidation, TypedMachineBindings.bindValidation]
+  · simp [checked, ExecutionMachine.withValidation, TypedMachineBindings.bindValidation]
+  · have raw : checked.copy.readRaw = fun _ => PlaceMachine.readRaw checked.access := by
+      simp only [checked, ExecutionMachine.withValidation, TypedMachineBindings.bindValidation]
+    rw [raw, accessEq]
 
 /-- One validation pass keeps covariance and padding, and reads through the caller access. -/
-theorem validated_copy_once (config : Config) (limits : ExecutionMachine.Limits) :
+theorem validated_copy_once (config : Config) (limits : ExecutionMachine.Limits)
+    (configDeinit : config.deinitMovedPlace = false) :
     let checked := ExecutionMachine.withValidation config limits
     checked.copy.compatible = config.copy.compatible ∧
       checked.copy.hasPadding = config.copy.hasPadding ∧
       checked.copy.readRaw = (fun _ => PlaceMachine.readRaw config.access) := by
-  simp [ExecutionMachine.withValidation, TypedMachineBindings.bindValidation]
+  intro checked
+  have accessEq := ExecutionMachine.withValidation_access config limits configDeinit
+  refine And.intro ?_ (And.intro ?_ ?_)
+  · simp [checked, ExecutionMachine.withValidation, TypedMachineBindings.bindValidation]
+  · simp [checked, ExecutionMachine.withValidation, TypedMachineBindings.bindValidation]
+  · have raw : checked.copy.readRaw = fun _ => PlaceMachine.readRaw checked.access := by
+      simp only [checked, ExecutionMachine.withValidation, TypedMachineBindings.bindValidation]
+    rw [raw, accessEq]
 
 /-- The driver assignment evaluates operands through the validated operand hooks. -/
 theorem driver_evalOperand (config : Config) (limits : ExecutionMachine.Limits) :
@@ -1231,6 +1253,45 @@ theorem driver_evalOperand (config : Config) (limits : ExecutionMachine.Limits) 
       OperandMachine.evalOperand
         (ExecutionMachine.operandHooks (ExecutionMachine.withValidation outer limits)) := by
   simpa using (rvalueHooks_fields (ExecutionMachine.withValidation config limits) limits).2.2.2.2.2
+
+theorem config_once_deinit
+    (config : Config) (limits : ExecutionMachine.Limits)
+    (configDeinit : config.deinitMovedPlace = false) :
+    (ExecutionMachine.withValidation config limits).deinitMovedPlace = false := by
+  simp [ExecutionMachine.withValidation, configDeinit]
+
+theorem access_once_deinit
+    (config : Config) (limits : ExecutionMachine.Limits)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
+    (ExecutionMachine.withValidation config limits).access.deinitMovedPlace = false := by
+  simp [ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, configDeinit, accessDeinit]
+
+theorem access_validated_deinit
+    (config : Config) (limits : ExecutionMachine.Limits)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
+    (ExecutionMachine.withValidation
+      (ExecutionMachine.withValidation config limits) limits).access.deinitMovedPlace = false := by
+  simp [ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, configDeinit, accessDeinit]
+
+theorem operandHooks_once_deinit
+    (config : Config) (limits : ExecutionMachine.Limits)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
+    (ExecutionMachine.operandHooks
+      (ExecutionMachine.withValidation config limits)).deinitMovedPlace = false := by
+  simp [ExecutionMachine.operandHooks, ExecutionMachine.deinitEnabled,
+    ExecutionMachine.withValidation, configDeinit, accessDeinit]
+
+theorem operandHooks_validated_deinit
+    (config : Config) (limits : ExecutionMachine.Limits)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
+    (ExecutionMachine.operandHooks (ExecutionMachine.withValidation
+      (ExecutionMachine.withValidation config limits) limits)).deinitMovedPlace = false := by
+  simp [ExecutionMachine.operandHooks, ExecutionMachine.deinitEnabled,
+    ExecutionMachine.withValidation, configDeinit, accessDeinit]
 
 /-- Validation rebinds compiler, copy and retag leaves; scalar classification does not change. -/
 theorem driver_scalar_leaves (config : Config) (limits : ExecutionMachine.Limits) :
@@ -1666,10 +1727,11 @@ snapshot leaves the machine unchanged. -/
 theorem readImmediate_scalar
     (config : PlaceMachine.AccessConfig K U) (scalar : Scalar Provenance) (layout : LocalLayout)
     (entry : State) (readable : isPrimitiveReadable (localMemoryLayout layout).backendRepr = true)
-    (retain : ∀ machine, config.retainTouched machine none = machine) :
+    (retain : ∀ machine, config.retainTouched machine none = machine)
+    (deinit : config.deinitMovedPlace = false) :
     PlaceMachine.readImmediate config ⟨.immediate (.scalar scalar), layout⟩ entry =
       .ok ⟨.scalar scalar, layout⟩ entry := by
-  simp only [PlaceMachine.readImmediate, readImmediate, readable,
+  simp only [PlaceMachine.readImmediate, deinit, Bool.not_false, if_true, readImmediate, readable,
     Bool.not_true, readImmediateRaw,
     finishImmediateRead, PlaceMachine.commit, PlaceMachine.finish, retain, bind, Bind.bind, EStateM.bind,
     get, getThe, MonadStateOf.get, EStateM.get, pure, EStateM.pure, modify, MonadStateOf.modifyGet,
@@ -1696,23 +1758,25 @@ theorem readRaw_immediate
 theorem evalOperand_moveField_known
     (h : OperandMachine.Hooks K U C) (choice : C) (id : Miri.MIR.LocalId) (index : Nat) (ty : TyId)
     (known : Option LocalLayout) (base result : OpTy Provenance) (entry : State)
+    (deinit : h.deinitMovedPlace = false)
     (readLocal : OperandMachine.localToOp h choice id none entry = .ok base entry)
     (projected : OperandMachine.project h choice base (.Field index ty) entry = .ok result entry)
     (check : h.checkPlaceType choice ⟨id, #[.Field index ty]⟩ result entry = .ok () entry) :
     OperandMachine.evalOperand h choice (.Move ⟨id, #[.Field index ty]⟩) known entry =
       .ok result entry := by
-  simp [OperandMachine.evalOperand, OperandMachine.evalPlaceToOp,
+  simp [OperandMachine.evalOperand, OperandMachine.evalPlaceToOp, deinit, Bool.not_false,
     Array.isEmpty, readLocal, projected, check, bind, Bind.bind, EStateM.bind, pure, EStateM.pure]
 
 /-- A field projection ignores the destination layout supplied by `Use`. -/
 theorem evalOperand_field_known
     (h : OperandMachine.Hooks K U C) (choice : C) (id : Miri.MIR.LocalId) (index : Nat) (ty : TyId)
     (known : Option LocalLayout) (result : OpTy Provenance) (entry : State)
+    (deinit : h.deinitMovedPlace = false)
     (ran : OperandMachine.evalOperand h choice (.Move ⟨id, #[.Field index ty]⟩) none entry =
       .ok result entry) :
     OperandMachine.evalOperand h choice (.Move ⟨id, #[.Field index ty]⟩) known entry =
       .ok result entry := by
-  simpa [OperandMachine.evalOperand, OperandMachine.evalPlaceToOp,
+  simpa [OperandMachine.evalOperand, OperandMachine.evalPlaceToOp, deinit, Bool.not_false,
     Array.isEmpty] using ran
 
 /-- Copying a compatible immediate writes it and skips validation when validity is off. -/
@@ -1729,11 +1793,12 @@ theorem copy_immediate_same
     (sizedDest : dest.layout.layout.isSized = true)
     (sameSize : layout.layout.size = dest.layout.layout.size)
     (storedFrame : writePlaceImmediateNoValidate hooks choice value dest entry = .ok () after)
-    (idle : hooks.enforceValidity choice dest.layout after = .ok false after) :
+    (idle : hooks.enforceValidity choice dest.layout after = .ok false after)
+    (cleared : hooks.takePendingMoveDeinit entry = .ok false entry) :
     copyRuntimePlace hooks copy choice ⟨.immediate value, layout⟩ dest false entry =
       .ok () after := by
   unfold copyRuntimePlace copyRuntimePlaceNoValidate
-  simp [compatible, padding, read, sizedSrc, sizedDest, placeLift_ok, Bool.not_true,
+  simp [cleared, compatible, padding, read, sizedSrc, sizedDest, placeLift_ok, Bool.not_true,
     Bool.false_and, Bool.not_false, bind, Bind.bind, EStateM.bind, pure, EStateM.pure]
   simp [if_pos sameSize, storedFrame, idle, if_neg Bool.false_ne_true, EStateM.pure]
 
@@ -1770,7 +1835,8 @@ theorem copy_into_live_local
       .ok () (replaceCurrent entry (replaceOperand frame id bound (.immediate value))))
     (idle : hooks.enforceValidity choice layout (replaceCurrent entry
         (replaceOperand frame id bound (.immediate value))) =
-      .ok false (replaceCurrent entry (replaceOperand frame id bound (.immediate value)))) :
+      .ok false (replaceCurrent entry (replaceOperand frame id bound (.immediate value))))
+    (cleared : hooks.takePendingMoveDeinit entry = .ok false entry) :
     let place : RuntimePlace Provenance :=
       ⟨.local (entry.stack.frames.size - 1) id none frame.localsIdentity, layout⟩
     copyRuntimePlace hooks copy choice ⟨.immediate value, layout⟩ place false entry =
@@ -1785,7 +1851,7 @@ theorem copy_into_live_local
     notValidating checked
   exact copy_immediate_same hooks copy choice value layout place entry
     (replaceCurrent entry (replaceOperand frame id bound (.immediate value)))
-    compatible padding read sized sized rfl storedFrame idle
+    compatible padding read sized sized rfl storedFrame idle cleared
 
 /-- No borrow tracker means a retag scope is the body itself. -/
 theorem withRetag_none
@@ -2336,7 +2402,8 @@ theorem read_overflow_bit
       metadata.lookup 1 = .ok tuple →
       frame.getLocal 1 = .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
         frame.getLocalOperand 1 = .ok (.immediate rootPair))
-    (check : ∀ operand, h.checkPlaceType choice ⟨1, #[.Field 1 ty]⟩ operand entry = .ok () entry) :
+    (check : ∀ operand, h.checkPlaceType choice ⟨1, #[.Field 1 ty]⟩ operand entry = .ok () entry)
+    (deinit : h.deinitMovedPlace = false) :
     ∃ field,
       OperandMachine.evalOperand h choice (.Move ⟨1, #[.Field 1 ty]⟩) none entry =
         .ok ⟨.immediate (.scalar (Scalar.fromBool (Prov := Provenance) false)), field⟩ entry ∧
@@ -2355,7 +2422,7 @@ theorem read_overflow_bit
   exact OperandMachine.evalOperand_moveField h choice 1 1 ty
     ⟨.immediate rootPair, tuple⟩
     ⟨.immediate (.scalar (Scalar.fromBool (Prov := Provenance) false)), field⟩ entry
-    readLocal one (check _)
+    deinit readLocal one (check _)
 
 /-- Reading field 0 of the cached overflow pair yields the scalar `2`. -/
 theorem read_stored_value
@@ -2381,7 +2448,8 @@ theorem read_stored_value
       metadata.lookup 1 = .ok tuple →
       frame.getLocal 1 = .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
         frame.getLocalOperand 1 = .ok (.immediate rootPair))
-    (check : ∀ operand, h.checkPlaceType choice ⟨1, #[.Field 0 ty]⟩ operand entry = .ok () entry) :
+    (check : ∀ operand, h.checkPlaceType choice ⟨1, #[.Field 0 ty]⟩ operand entry = .ok () entry)
+    (deinit : h.deinitMovedPlace = false) :
     ∃ field abi,
       OperandMachine.evalOperand h choice (.Move ⟨1, #[.Field 0 ty]⟩) none entry =
         .ok ⟨.immediate (.scalar (.fromScalarInt (ScalarInt.ofInt32 2))), field⟩ entry ∧
@@ -2405,7 +2473,7 @@ theorem read_stored_value
   exact OperandMachine.evalOperand_moveField h choice 1 0 ty
     ⟨.immediate rootPair, tuple⟩
     ⟨.immediate (.scalar (.fromScalarInt (ScalarInt.ofInt32 2))), field⟩ entry
-    readLocal one (check _)
+    deinit readLocal one (check _)
 
 /-- An assert whose condition reads `false`, with overflow checks enabled, jumps. -/
 theorem evalAssert_false
@@ -2520,6 +2588,7 @@ theorem evalRootAdd
     (width : i32Layout.layout.size = Size.ofBytes 4)
     (readable : isPrimitiveReadable (localMemoryLayout i32Layout).backendRepr = true)
     (retain : ∀ machine, access.retainTouched machine none = machine)
+    (accessDeinit : access.deinitMovedPlace = false)
     (operandEq : hooks.evalOperand choice (.Constant (oneConst ⟨4⟩)) none
         (replaceCurrent entry (cacheLayout frame 1 bound tupleLayout)) =
       .ok (⟨.immediate (.scalar (.fromScalarInt (ScalarInt.ofInt32 1))), i32Layout⟩ : OpTy Provenance)
@@ -2610,7 +2679,7 @@ theorem evalRootAdd
     rw [readEq]
     simpa [operand, i32Operand] using
       readImmediate_scalar access (.fromScalarInt (ScalarInt.ofInt32 1)) i32Layout cached readable
-        retain
+        retain accessDeinit
   have added : hooks.binaryOp choice .AddWithOverflow (i32Operand i32Layout) (i32Operand i32Layout) cached =
       .ok result cached := by
     rw [binaryEq]
@@ -2748,7 +2817,8 @@ theorem evalRootLiterals
     (constEq : operands.constant = fun _ value known =>
       ConstantMachine.evalOperandWithLayout runtime functions arithmetic externStatic classify
         value known none)
-    (looked : runtime.lookup 0 = .ok layout) :
+    (looked : runtime.lookup 0 = .ok layout)
+    (deinit : operands.deinitMovedPlace = false) :
     hooks.evalOperand choice (.Constant (oneConst spanLeft)) none entry =
       .ok (⟨.immediate (.scalar (Scalar.fromScalarInt (ScalarInt.ofInt32 1))), layout⟩ :
         OpTy Provenance) entry ∧
@@ -2756,10 +2826,10 @@ theorem evalRootLiterals
       .ok (⟨.immediate (.scalar (Scalar.fromScalarInt (ScalarInt.ofInt32 1))), layout⟩ :
         OpTy Provenance) entry := by
   refine And.intro ?_ ?_
-  · rw [evalEq, OperandMachine.evalOperand_constant, constEq, oneConst]
+  · rw [evalEq, OperandMachine.evalOperand_constant (deinit := deinit), constEq, oneConst]
     exact evalConstOperandOne runtime functions arithmetic externStatic classify layout entry
       spanLeft none looked
-  · rw [evalEq, OperandMachine.evalOperand_constant, constEq, oneConst]
+  · rw [evalEq, OperandMachine.evalOperand_constant (deinit := deinit), constEq, oneConst]
     exact evalConstOperandOne_known runtime functions arithmetic externStatic classify layout entry
       spanRight none
 
@@ -2776,7 +2846,9 @@ theorem driver_literals
       fun _ value known =>
         ConstantMachine.evalOperandWithLayout runtime functions arithmetic externStatic classify
           value known none)
-    (looked : runtime.lookup 0 = .ok layout) :
+    (looked : runtime.lookup 0 = .ok layout)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let hooks := ExecutionMachine.rvalueHooks (ExecutionMachine.withValidation config limits) limits
     hooks.evalOperand choice (.Constant (oneConst ⟨4⟩)) none entry =
       .ok (⟨.immediate (.scalar (Scalar.fromScalarInt (ScalarInt.ofInt32 1))), layout⟩ :
@@ -2796,6 +2868,7 @@ theorem driver_literals
     exact constEq
   exact evalRootLiterals hooks (ExecutionMachine.operandHooks checked) choice entry layout ⟨4⟩ ⟨5⟩
     runtime functions arithmetic externStatic classify evalEq constHook looked
+    (operandHooks_validated_deinit config limits configDeinit accessDeinit)
 
 /-- The root addition, with both literals supplied by the unchecked constant hook. -/
 theorem evalRootAdd_literals
@@ -2836,6 +2909,8 @@ theorem evalRootAdd_literals
     (width : i32Layout.layout.size = Size.ofBytes 4)
     (readable : isPrimitiveReadable (localMemoryLayout i32Layout).backendRepr = true)
     (retain : ∀ machine, access.retainTouched machine none = machine)
+    (opDeinit : operands.deinitMovedPlace = false)
+    (accessDeinit : access.deinitMovedPlace = false)
     (leftClass : scalarHooks.classify choice i32Layout.ty
         (replaceCurrent entry (cacheLayout frame 1 bound tupleLayout)) =
       .ok (.integer .i32) (replaceCurrent entry (cacheLayout frame 1 bound tupleLayout)))
@@ -2882,10 +2957,10 @@ theorem evalRootAdd_literals
         (cachedLocalBound frame bound tupleLayout) (.immediate rootPair))) := by
   have lits := evalRootLiterals hooks operands choice
     (replaceCurrent entry (cacheLayout frame 1 bound tupleLayout)) i32Layout ⟨4⟩ ⟨5⟩
-    runtime functions arithmetic externStatic classify evalOpEq constEq looked
+    runtime functions arithmetic externStatic classify evalOpEq constEq looked opDeinit
   exact evalRootAdd hooks projection scalarHooks access choice entry frame i32Layout tupleLayout
     bound getFrame setFrame frameIndex check debugOff current noLayout live quiet resolve sized
-    evalPlaceEq placeLayoutEq readEq binaryEq writeEq width readable retain lits.1 lits.2
+    evalPlaceEq placeLayoutEq readEq binaryEq writeEq width readable retain accessDeinit lits.1 lits.2
     leftClass rightClass overflow validation abiCheck writer notValidating checked enforce
 
 /-- A successful statement keeps the frame index and advances the MIR location. -/
@@ -3025,7 +3100,9 @@ theorem move_root_step
       metadata'.lookup 1 = .ok tuple →
       frame.getLocal 1 =
         .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
-        frame.getLocalOperand 1 = .ok (.immediate rootPair)) :
+        frame.getLocalOperand 1 = .ok (.immediate rootPair))
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let cachedFrame := cacheLayout frame 0 bound0 i32Layout
     let cached := replaceCurrent entry cachedFrame
     let value : Immediate Provenance := .scalar (.fromScalarInt (ScalarInt.ofInt32 2))
@@ -3040,6 +3117,8 @@ theorem move_root_step
   let checked := ExecutionMachine.withValidation outer limits
   let projection := ExecutionMachine.projectionHooks checked
   let operands := ExecutionMachine.operandHooks checked
+  have deinit : operands.deinitMovedPlace = false :=
+    operandHooks_validated_deinit config limits configDeinit accessDeinit
   let hooks := ExecutionMachine.rvalueHooks outer limits
   let dest : RuntimePlace Provenance :=
     ⟨.local (entry.stack.frames.size - 1) 0 none frame.localsIdentity, i32Layout⟩
@@ -3047,7 +3126,7 @@ theorem move_root_step
   have copyEq := rvalueHooks_use outer limits
   obtain ⟨getFrame, setFrame, frameIndex, check, debugOff, writer, enforceEq⟩ :=
     driver_place_from_validity config limits access allocation compiler placeEq off placeChecked
-  have queries := validated_copy_query config limits
+  have queries := validated_copy_query config limits configDeinit accessDeinit
   have placed0 := evalPlace_local projection choice 0 i32Layout entry frame bound0 getFrame setFrame
     frameIndex check current noLayout resolve sized
   have placed : hooks.evalPlace choice ⟨0, #[]⟩ true entry = .ok dest cached := by
@@ -3078,9 +3157,9 @@ theorem move_root_step
   have storedCached := cache_keeps_pair frame bound0 bound1 i32Layout stored
   obtain ⟨field, abi, readAt, _readable, fieldSize, fieldSized, scalarRepr, fieldTy⟩ :=
     read_stored_value operands choice 0 cached cachedFrame cx currentCached idle quiet projectCached
-      usesField usesOffset storedCached checkAll
+      usesField usesOffset storedCached checkAll deinit
   have known := evalOperand_field_known operands choice 1 0 0 (some i32Layout)
-    ⟨.immediate value, field⟩ cached readAt
+    ⟨.immediate value, field⟩ cached deinit readAt
   have evaluated : hooks.evalOperand choice (.Move ⟨1, #[.Field 0 0]⟩) (some dest.layout) cached =
       .ok ⟨.immediate value, field⟩ cached := by
     rw [evalOpEq]
@@ -3134,8 +3213,17 @@ theorem move_root_step
   have idleCopy : projection.place.enforceValidity choice dest.layout after = .ok false after := by
     rw [enforceEq]
     exact enforceValidity_off after modeAfter
+  have offFlags : checked.deinitMovedPlace = false ∧ checked.access.deinitMovedPlace = false := by
+    simp [checked, outer, ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled,
+      configDeinit, accessDeinit]
+  have enabled : ExecutionMachine.deinitEnabled checked = false := by
+    rcases offFlags with ⟨configOff, accessOff⟩
+    simp [ExecutionMachine.deinitEnabled, configOff, accessOff]
+  have cleared : projection.place.takePendingMoveDeinit cached = .ok false cached := by
+    simp [projection, ExecutionMachine.projectionHooks, PlaceMachine.takePendingMoveDeinit, enabled,
+      Bool.not_false, pure, EStateM.pure]
   have copied0 := copy_immediate_same projection.place checked.copy choice value field dest cached
-    after compat pad read fieldSized sized sameSize storedFrame idleCopy
+    after compat pad read fieldSized sized sameSize storedFrame idleCopy cleared
   have borrowCached : cached.machine.borrowTracker = none := by
     simp [cached, replaceCurrent, quietBorrow]
   have copied : hooks.withRetagMode choice Miri.TreeBorrows.RetagPolicy.RetagMode.Default
@@ -3226,7 +3314,9 @@ theorem move_every
       metadata'.lookup 1 = .ok tuple →
       frame.getLocal 1 =
         .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
-        frame.getLocalOperand 1 = .ok (.immediate rootPair)) :
+        frame.getLocalOperand 1 = .ok (.immediate rootPair))
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     ∀ choice, ExecutionMachine.step config limits choice entry =
       (let cachedFrame := cacheLayout frame 0 bound0 i32Layout
         let cached := replaceCurrent entry cachedFrame
@@ -3241,7 +3331,7 @@ theorem move_every
     metadata access allocation compiler bound0 bound1 current sameBody atLoc noLayout live
     quietFrame (resolve choice) sized width destTy placeEq off offConfig placeChecked abiPure
     validationHook ghost mode quietBorrow retain copyCompat copyPad (projectAt choice) usesField
-    usesOffset stored
+    usesOffset stored configDeinit accessDeinit
 
 /-- Use's successor is `returnEntryState`, so the return can name it. -/
 theorem move_lands
@@ -3334,7 +3424,9 @@ theorem move_after_assert
       RuntimeMetadata.ofDocument input.document = .ok metadata' →
       cx.immediateOffset = fun value source offset target =>
         projectionImmediateOffset (EvalProjectionMachine.assertAbi metadata'.target)
-          value source offset target false) :
+          value source offset target false)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     ∀ choice, ExecutionMachine.step config limits choice
         (moveEntryState config limits (addSuccessorState entry frame bound1 tuple) control nextClock
           (addSuccessor frame bound1 tuple)) =
@@ -3425,7 +3517,7 @@ theorem move_after_assert
       allocation compiler (moveBound0 frame bound0 bound1 tuple) (moveBound1 frame bound1 tuple)
       current same1 atLoc noLayout1 live1 quiet1 resolve sized width destTy placeEq off offConfig
       placeChecked abiPure validationHook ghost2 mode2 borrow retain copyCompat copyPad projectAt
-      usesField usesOffset stored)
+      usesField usesOffset stored configDeinit accessDeinit)
 
 /-- A normal return that reads, pops, copies, and cleans up to an empty stack succeeds. -/
 theorem return_root_control
@@ -3592,11 +3684,12 @@ theorem copy_return_immediate
     (sizedDest : dest.layout.layout.isSized = true)
     (sameSize : layout.layout.size = dest.layout.layout.size)
     (storedFrame : writePlaceImmediateNoValidate hooks choice value dest entry = .ok () after)
-    (idle : hooks.enforceValidity choice dest.layout after = .ok false after) :
+    (idle : hooks.enforceValidity choice dest.layout after = .ok false after)
+    (cleared : hooks.takePendingMoveDeinit entry = .ok false entry) :
     copyRuntimePlace hooks copy choice ⟨.immediate value, layout⟩ dest true entry =
       .ok () after := by
   unfold copyRuntimePlace copyRuntimePlaceNoValidate
-  simp [compatible, padding, read, sizedSrc, sizedDest, placeLift_ok, Bool.not_true,
+  simp [cleared, compatible, padding, read, sizedSrc, sizedDest, placeLift_ok, Bool.not_true,
     Bool.false_and, Bool.not_false, bind, Bind.bind, EStateM.bind, pure, EStateM.pure]
   simp [if_pos sameSize, storedFrame, idle, if_neg Bool.false_ne_true, EStateM.pure]
 
@@ -3792,7 +3885,9 @@ theorem driver_step
       .ok false (replaceCurrent
         (replaceCurrent entry (cacheLayout frame 1 bound tupleLayout))
         (replaceOperand (cacheLayout frame 1 bound tupleLayout) 1
-        (cachedLocalBound frame bound tupleLayout) (.immediate rootPair)))) :
+        (cachedLocalBound frame bound tupleLayout) (.immediate rootPair))))
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let writtenFrame := replaceOperand (cacheLayout frame 1 bound tupleLayout) 1
       (cachedLocalBound frame bound tupleLayout) (.immediate rootPair)
     let after := replaceCurrent (replaceCurrent entry (cacheLayout frame 1 bound tupleLayout))
@@ -3805,6 +3900,12 @@ theorem driver_step
   let hooks := ExecutionMachine.rvalueHooks outer limits
   obtain ⟨evalPlaceEq, placeLayoutEq, readEq, binaryEq, writeEq, evalOpEq⟩ :=
     rvalueHooks_fields outer limits
+  have opDeinit : operands.deinitMovedPlace = false := by
+    rw [operandEq]
+    exact operandHooks_validated_deinit config limits configDeinit accessDeinit
+  have accDeinit : access.deinitMovedPlace = false := by
+    rw [accessEq]
+    exact access_validated_deinit config limits configDeinit accessDeinit
   have added := evalRootAdd_literals hooks projection scalarHooks access operands choice entry frame
     i32Layout tupleLayout bound runtime functions arithmetic externStatic classify getFrame setFrame
     frameIndex check debugOff current noLayout live quiet resolve sized
@@ -3814,7 +3915,7 @@ theorem driver_step
     (by simpa [hooks, scalarEq] using binaryEq)
     (by simpa [hooks, projEq] using writeEq)
     (by simpa [hooks, operandEq] using evalOpEq)
-    constEq looked width readable retain leftClass rightClass overflow validation
+    constEq looked width readable retain opDeinit accDeinit leftClass rightClass overflow validation
     abiCheck writer notValidating abiOk enforced
   exact assign_root_stored config limits choice entry program selected frame bound tupleLayout
     current sameBody atLoc added
@@ -3903,7 +4004,9 @@ theorem driver_step_i32
       .ok false (replaceCurrent
         (replaceCurrent entry (cacheLayout frame 1 bound tuple))
         (replaceOperand (cacheLayout frame 1 bound tuple) 1
-        (cachedLocalBound frame bound tuple) (.immediate rootPair)))) :
+        (cachedLocalBound frame bound tuple) (.immediate rootPair))))
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let writtenFrame := replaceOperand (cacheLayout frame 1 bound tuple) 1
       (cachedLocalBound frame bound tuple) (.immediate rootPair)
     let after := replaceCurrent (replaceCurrent entry (cacheLayout frame 1 bound tuple))
@@ -3923,7 +4026,7 @@ theorem driver_step_i32
     projection scalarHooks checked.access operands runtime functions arithmetic externStatic classify
     current sameBody atLoc getFrame setFrame frameIndex check debugOff noLayout live quiet resolve sized
     rfl rfl rfl rfl constEq looked width readable retain classes.1 classes.1 classes.2
-    validation abiCheck writer notValidating abiOk enforced
+    validation abiCheck writer notValidating abiOk enforced configDeinit accessDeinit
 
 /-- Canonical debug-off place hooks store `1 + 1` and advance to `bb0[1]`. -/
 theorem root_add_step
@@ -3979,7 +4082,9 @@ theorem root_add_step
     (mode : entry.machine.user.payload.validation = ValidityMachine.ValidationMode.No)
     (constEq : config.operands.constant = fun _ value known =>
       ConstantMachine.evalOperandWithLayout metadata functions arithmetic externStatic classify
-        value known (if compiler.debugAssertions then some compat else none)) :
+        value known (if compiler.debugAssertions then some compat else none))
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let bound := live1.choose
     let writtenFrame := replaceOperand (cacheLayout frame 1 bound tuple) 1
       (cachedLocalBound frame bound tuple) (.immediate rootPair)
@@ -4004,7 +4109,12 @@ theorem root_add_step
       (ExecutionMachine.withValidation config limits) limits).access.retainTouched machine none =
       machine := by
     intro machine
-    simpa [ExecutionMachine.withValidation] using retain machine
+    have once := ExecutionMachine.withValidation_access config limits configDeinit
+    have kept : (ExecutionMachine.withValidation config limits).deinitMovedPlace = false := by
+      simp [ExecutionMachine.withValidation, configDeinit]
+    have twice := ExecutionMachine.withValidation_access
+      (ExecutionMachine.withValidation config limits) limits kept
+    simpa [twice.trans once] using retain machine
   have abiFn : (ValidityMachine.compilerPolicy compiler).debugAbiCheck = fun _ _ => pure () := by
     simp [ValidityMachine.compilerPolicy, abiPure]
   have idle : ValidityMachine.validationInProgress after = .ok false after :=
@@ -4028,7 +4138,7 @@ theorem root_add_step
     width readable retainDriver leaves sameRuntime nodeEq shape signed tyEq found
     (ValidityMachine.compilerPolicy compiler).validationInProgress
     (ValidityMachine.compilerPolicy compiler).debugAbiCheck writer notValidating abiOk enforced
-   
+    configDeinit accessDeinit
 
 /-- The addition reaches the same successor for every choice when the layout hook does. -/
 theorem root_add_every
@@ -4085,7 +4195,9 @@ theorem root_add_every
     (mode : entry.machine.user.payload.validation = ValidityMachine.ValidationMode.No)
     (constEq : config.operands.constant = fun _ value known =>
       ConstantMachine.evalOperandWithLayout metadata functions arithmetic externStatic classify
-        value known (if compiler.debugAssertions then some compat else none)) :
+        value known (if compiler.debugAssertions then some compat else none))
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     ∀ choice, ExecutionMachine.step config limits choice entry =
       (let bound := live1.choose
         let writtenFrame := replaceOperand (cacheLayout frame 1 bound tuple) 1
@@ -4100,7 +4212,7 @@ theorem root_add_every
     classify compat current sameBody atLoc identity instanceEq live1 quiet rootId bundle sameMir
     loadedInst local1 looked1 placeEq (layoutHook choice) off placeChecked abiPure document
     looked0 nodeEq shape signed found width readable sized leaves sameRuntime retain ghost mode
-    constEq
+    constEq configDeinit accessDeinit
 
 /-- The addition's successor is `addSuccessorState`, so later steps can name it. -/
 theorem root_add_lands
@@ -4465,13 +4577,15 @@ theorem return_copies_scalar {Payload : Type}
     (scalarWrite : Allocation.writeScalar access.runtime.base (allocRange Size.ZERO value.size) value
       stored = .ok () updated)
     (committed : popped.machine.memory.setLiveAllocation id updated = .ok afterMemory)
-    (retain : access.retainTouched = fun machine _ => machine) :
+    (retain : access.retainTouched = fun machine _ => machine)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let after := {popped with machine := {popped.machine with memory := afterMemory}}
     (ExecutionMachine.terminatorHooks config limits).toControlHooks.copyReturn choice
       ⟨.immediate (.scalar value), layout⟩ (.memory dest) popped = (after, .ok ()) := by
   intro after
   let liveAccess := {access with ghostMode := false}
-  have queries := validated_copy_once config limits
+  have queries := validated_copy_once config limits configDeinit
   have retainNone : ∀ machine, config.access.retainTouched machine none = machine := by
     intro machine
     simp [accessEq, retain]
@@ -4494,10 +4608,15 @@ theorem return_copies_scalar {Payload : Type}
   have placeWrite := writeImmediateNoValidate_memory
     (ValidityMachine.placeHooks access allocation compiler) choice (.scalar value) dest.mplace
     dest.layout popped after sizedDest hooked
+  have flag : access.deinitMovedPlace = false := by
+    rw [← accessEq]
+    exact accessDeinit
   have samePlace : (ExecutionMachine.projectionHooks
       (ExecutionMachine.withValidation config limits)).place =
       ValidityMachine.placeHooks access allocation compiler := by
-    simp [ExecutionMachine.projectionHooks, ExecutionMachine.withValidation, placeEq]
+    simp [ExecutionMachine.projectionHooks, ExecutionMachine.withValidation,
+      ExecutionMachine.deinitEnabled, placeEq, configDeinit, accessDeinit, flag,
+      ValidityMachine.placeHooks, PlaceMachine.placeHooks]
   have destPlace : (RuntimeStackPlace.memory dest).toRuntimePlace =
       ⟨.memory dest.mplace, dest.layout⟩ := rfl
   have modeAfter : after.machine.user.payload.validation = ValidityMachine.ValidationMode.No := by
@@ -4510,10 +4629,14 @@ theorem return_copies_scalar {Payload : Type}
       rfl
     rw [field]
     exact enforceValidity_off after modeAfter
+  have cleared : (ValidityMachine.placeHooks access allocation compiler).takePendingMoveDeinit popped =
+      .ok false popped := by
+    simp [ValidityMachine.placeHooks, PlaceMachine.placeHooks, PlaceMachine.takePendingMoveDeinit,
+      flag, Bool.not_false, pure, EStateM.pure]
   have copied := copy_return_immediate (ValidityMachine.placeHooks access allocation compiler)
     (ExecutionMachine.withValidation config limits).copy choice (.scalar value) layout
     ⟨.memory dest.mplace, dest.layout⟩ popped after compat pad readRaw sizedSrc sizedDest sameSize
-    placeWrite idle
+    placeWrite idle cleared
   have hook : (ExecutionMachine.terminatorHooks config limits).toControlHooks.copyReturn choice
       ⟨.immediate (.scalar value), layout⟩ (.memory dest) popped =
       MachineHooks.run (copyRuntimePlace
@@ -4573,7 +4696,9 @@ theorem assert_reads_false
       frame.getLocal 1 = .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
         frame.getLocalOperand 1 = .ok (.immediate rootPair))
     (retain : ∀ machine, (ExecutionMachine.withValidation config limits).access.retainTouched
-      machine none = machine) :
+      machine none = machine)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     (ExecutionMachine.terminatorHooks config limits).readAssertCondition choice
       (.Move ⟨1, #[.Field 1 2]⟩) entry = (entry, .ok false) := by
   let hooks := ExecutionMachine.operandHooks (ExecutionMachine.withValidation config limits)
@@ -4585,10 +4710,13 @@ theorem assert_reads_false
   have check : ∀ operand, hooks.checkPlaceType choice ⟨1, #[.Field 1 2]⟩ operand entry =
       .ok () entry :=
     fun operand => ExecutionMachine.operandHooks_check_off config limits off choice _ operand entry
+  have deinit : hooks.deinitMovedPlace = false :=
+    operandHooks_once_deinit config limits configDeinit accessDeinit
   obtain ⟨field, evaluated, readable⟩ := read_overflow_bit hooks choice 2 entry frame cx current
-    idleHooks quiet projectedHooks usesField usesOffset stored check
+    idleHooks quiet projectedHooks usesField usesOffset stored check deinit
   have readImm := readImmediate_scalar (ExecutionMachine.withValidation config limits).access
     (Scalar.fromBool (Prov := Provenance) false) field entry readable retain
+    (access_once_deinit config limits configDeinit accessDeinit)
   exact ExecutionMachine.terminatorHooks_readAssert_bool config limits choice
     (.Move ⟨1, #[.Field 1 2]⟩) false field entry evaluated readImm falseBool_toBool
 
@@ -4630,7 +4758,9 @@ theorem pair_assert_step
       frame.getLocal 1 = .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
         frame.getLocalOperand 1 = .ok (.immediate rootPair))
     (retain : ∀ machine, (ExecutionMachine.withValidation config limits).access.retainTouched
-      machine none = machine) :
+      machine none = machine)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let hooks := (ExecutionMachine.withValidation config limits).terminators
     let user1 := hooks.setControl { control with basicBlockCount := control.basicBlockCount + 1 }
       entry.machine.user
@@ -4660,7 +4790,7 @@ theorem pair_assert_step
       false := by
     simpa [ExecutionMachine.terminatorHooks, preserved.2.2.2, checks]
   have read := assert_reads_false config limits choice mid frame cx midCurrent idle quiet projected
-    off usesField usesOffset stored retain
+    off usesField usesOffset stored retain configDeinit accessDeinit
   exact root_assert_jump config limits choice entry mid frame program selected current sameBody
     atLoc pre midCurrent offHook read
 
@@ -4702,7 +4832,9 @@ theorem pair_assert_every
       frame.getLocal 1 = .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
         frame.getLocalOperand 1 = .ok (.immediate rootPair))
     (retain : ∀ machine, (ExecutionMachine.withValidation config limits).access.retainTouched
-      machine none = machine) :
+      machine none = machine)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     ∀ choice,
       let hooks := (ExecutionMachine.withValidation config limits).terminators
       let user1 := hooks.setControl { control with basicBlockCount := control.basicBlockCount + 1 }
@@ -4723,7 +4855,7 @@ theorem pair_assert_every
   intro choice
   exact pair_assert_step config limits choice entry frame cx program control selected current
     sameBody atLoc quietFrame readControl arith gc fixed roundtrip ticked checks off usesField
-    usesOffset stored retain
+    usesOffset stored retain configDeinit accessDeinit
 
 /-- Three control updates that keep the ghost flag leave validation idle. -/
 theorem idle_after_control
@@ -4794,7 +4926,9 @@ theorem assert_after_add
         user.payload.ghost)
     (projectAt : ∀ choice, config.compiler.projection choice
         (assertMid config limits (addSuccessorState entry frame bound tuple) control nextClock) =
-      .ok cx (assertMid config limits (addSuccessorState entry frame bound tuple) control nextClock)) :
+      .ok cx (assertMid config limits (addSuccessorState entry frame bound tuple) control nextClock))
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     ∀ choice, ExecutionMachine.step config limits choice (addSuccessorState entry frame bound tuple) =
       (moveEntryState config limits (addSuccessorState entry frame bound tuple) control nextClock
         (addSuccessor frame bound tuple), .ok true) := by
@@ -4843,7 +4977,7 @@ theorem assert_after_add
   have idle := idle_after_control config s1 hooks.setControl c1 c2 c3 keeps ghost1 hook
   have raw := pair_assert_step config limits choice s1 frame1 cx program control selected current
     same1 atLoc quiet1 read arith gc fixed1 roundtrip ticked checks off usesField usesOffset
-    stored retain
+    stored retain configDeinit accessDeinit
   simpa [s1, frame1, assertMid, assertCounted, moveEntryState] using raw idle (projectAt choice)
 
 /-- A projection that reads the current state returns the context of that state. -/
@@ -5064,7 +5198,9 @@ theorem pair_assert_from_ghost
       frame.getLocal 1 = .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
         frame.getLocalOperand 1 = .ok (.immediate rootPair))
     (retain : ∀ machine, (ExecutionMachine.withValidation config limits).access.retainTouched
-      machine none = machine) :
+      machine none = machine)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let hooks := (ExecutionMachine.withValidation config limits).terminators
     let user1 := hooks.setControl { control with basicBlockCount := control.basicBlockCount + 1 }
       entry.machine.user
@@ -5088,7 +5224,7 @@ theorem pair_assert_from_ghost
     keeps ghost hook
   exact pair_assert_step config limits choice entry frame cx program control selected current
     sameBody atLoc quietFrame readControl arith gc fixed roundtrip ticked checks off usesField
-    usesOffset stored retain idle projected
+    usesOffset stored retain configDeinit accessDeinit idle projected
 
 private abbrev RootUser (Os Rt Pay Hd Dd Od Aff Bt HostPayload : Type) :=
   ValidityMachine.UserState (ThreadStacks.Storage
@@ -5136,7 +5272,9 @@ theorem pair_assert_at_context
       frame.getLocal 1 = .ok { value := .live (.immediate rootPair), layout := some tuple } ∧
         frame.getLocalOperand 1 = .ok (.immediate rootPair))
     (retain : ∀ machine, (ExecutionMachine.withValidation config limits).access.retainTouched
-      machine none = machine) :
+      machine none = machine)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false) :
     let hooks := (ExecutionMachine.withValidation config limits).terminators
     let user1 := hooks.setControl { control with basicBlockCount := control.basicBlockCount + 1 }
       entry.machine.user
@@ -5165,7 +5303,7 @@ theorem pair_assert_at_context
   exact pair_assert_from_ghost config limits choice entry frame
     (EvalProjectionMachine.context prepared maxSize false pointers mid) program control selected
     current sameBody atLoc quietFrame readControl arith gc fixed roundtrip ticked checks off hook
-    ghost keeps fieldLaw offsetLaw stored retain projected
+    ghost keeps fieldLaw offsetLaw stored retain configDeinit accessDeinit projected
 
 theorem rootUser_is_terminator
     (Os Rt Pay Hd Dd Od Aff Bt Poll Instant System Native Profiler : Type) :
@@ -5220,6 +5358,8 @@ theorem pair_assert_at_entry_world
     (world : (EvalProjectionMachine.arrays.get entry).metadata = metadata)
     (absent : ∀ (layout : LocalLayout), (EvalProjectionMachine.arrays.get entry).entries.any
       (·.value.ty == layout.ty) = false)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false)
     (stored : ∀ (metadata : RuntimeMetadata) (tuple : LocalLayout),
       RuntimeMetadata.ofDocument input.document = .ok metadata →
       metadata.lookup 1 = .ok tuple →
@@ -5268,7 +5408,7 @@ theorem pair_assert_at_entry_world
     exact absent layout
   exact pair_assert_at_context config limits choice entry frame program control prepared maxSize
     pointers metadata selected current sameBody atLoc quietFrame readControl arith gc fixed
-    roundtrip ticked checks off hook ghost keeps stored retain worldMid
+    roundtrip ticked checks off hook ghost keeps stored retain configDeinit accessDeinit worldMid
     absentMid same document installed
 
 /-- One successful driver step pushes an in-scope error onto the successor. -/
@@ -5385,6 +5525,8 @@ structure RootHooks (Payload : Type)
     CompilerFrameContext.computeLocalLayout prepared 1
   compilerOff : compiler.debugAssertions = false
   configOff : config.compiler.debugAssertions = false
+  configDeinit : config.deinitMovedPlace = false
+  accessDeinit : config.access.deinitMovedPlace = false
   placeChecked : compiler.checkPlaceType = fun _ _ _ => pure ()
   abiPure : compiler.debugAbiCheck = fun _ _ => pure ()
   document : RuntimeMetadata.ofDocument input.document = .ok metadata
@@ -5565,6 +5707,8 @@ theorem root_noUB
       CompilerFrameContext.computeLocalLayout prepared 1)
     (compilerOff : compiler.debugAssertions = false)
     (configOff : config.compiler.debugAssertions = false)
+    (configDeinit : config.deinitMovedPlace = false)
+    (accessDeinit : config.access.deinitMovedPlace = false)
     (placeChecked : compiler.checkPlaceType = fun _ _ _ => pure ())
     (abiPure : compiler.debugAbiCheck = fun _ _ => pure ())
     (document : RuntimeMetadata.ofDocument input.document = .ok metadata)
@@ -5697,16 +5841,16 @@ theorem root_noUB
       current sameBody atLoc identity instanceEq live1 quiet rootId bundle sameMir loadedInst local1
       looked1 placeEq layoutHook compilerOff placeChecked abiPure document looked0 nodeEq shape
       signed found width readable tupleSized leaves sameRuntime retain ghost mode constEq
-     )
+      configDeinit accessDeinit)
   have asserted := assert_after_add config limits entry frame cx program control metadata tuple
     selected live1.choose sameBody quiet live0 document lookedTuple readControl arith gc fixed roundtrip
     ticked checks configOff usesOverflow usesOffset retainValidated validationHook ghost keeps
-    projectAssert
+    projectAssert configDeinit accessDeinit
   have moved := move_after_assert config limits entry program selected frame element cx prepared
     metadata tuple access allocation compiler control live0.choose live1.choose sameBody quiet
     uninit.1 uninit.2 document lookedTuple elementSized width destTy placeEq compilerOff configOff
     placeChecked abiPure validationHook ghost mode quietBorrow retain copyCompat copyPad keeps
-    keepsMode ticked resolve projectMove usesScalar usesOffset
+    keepsMode ticked resolve projectMove usesScalar usesOffset configDeinit accessDeinit
   have atAdd := (add_successor_machine entry frame live1.choose tuple).2
   have atMove := (move_entry_current config limits s1 control clock
     (addSuccessor frame live1.choose tuple)).1
@@ -5748,7 +5892,8 @@ theorem safe {Payload : Type}
       hooks.current hooks.sameBody hooks.atLoc hooks.identity hooks.instanceEq hooks.live0 hooks.live1
       hooks.quiet hooks.stop hooks.rootId hooks.bundle hooks.sameMir hooks.loadedInst hooks.local1
       hooks.looked1 hooks.lookedTuple hooks.placeEq hooks.layoutHook hooks.compilerOff hooks.configOff
-            hooks.placeChecked hooks.abiPure hooks.document hooks.looked0 hooks.nodeEq hooks.shape
+      hooks.configDeinit hooks.accessDeinit
+      hooks.placeChecked hooks.abiPure hooks.document hooks.looked0 hooks.nodeEq hooks.shape
       hooks.signed hooks.found hooks.width hooks.readable hooks.elementSized hooks.tupleSized
       hooks.destTy hooks.leaves hooks.sameRuntime hooks.retain hooks.retainValidated hooks.ghost
       hooks.mode hooks.quietBorrow hooks.constEq hooks.readControl hooks.arith hooks.gc hooks.fixed
