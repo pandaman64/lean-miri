@@ -22,6 +22,18 @@ def bodyOfFrame (p : CompilerProviders.Prepared) (frame : ActualFrame) :
   unless loaded.identity == frame.bodyIdentity do throw "full-instance/canonical body identity mismatch"
   pure body
 
+theorem bodyOfFrame_match (p : CompilerProviders.Prepared) (frame : ActualFrame)
+    (body : LoweredBody) (loaded : LoadedBody)
+    (atIndex : p.program.bundle.bodies[frame.bodyIdentity.index]? = some body)
+    (sameBody : body.body = frame.body)
+    (instanceBody : CallResolution.loadedBodyOfInstance p.lifecycle.calls.calls
+      frame.functionInstance = .ok loaded)
+    (sameIdentity : loaded.identity = frame.bodyIdentity) :
+    bodyOfFrame p frame = .ok body := by
+  unfold bodyOfFrame
+  simp [atIndex, sameBody, instanceBody, sameIdentity, beq_iff_eq, Bool.not_false,
+    bind, Except.bind, pure, Except.pure]
+
 def currentBody (p : CompilerProviders.Prepared) : MachineHooks.M K User LoweredBody := do
   lift (bodyOfFrame p (← MachineHooks.currentFrame))
 
@@ -32,12 +44,32 @@ def localType (p : CompilerProviders.Prepared) (frame : ActualFrame)
   let some ty := body.body.locals[id]? | throw "local is absent"
   pure ty
 
+theorem localType_at (p : CompilerProviders.Prepared) (frame : ActualFrame)
+    (id : MIR.LocalId) (ty : MIR.TyId) (body : LoweredBody)
+    (found : bodyOfFrame p frame = .ok body)
+    (declared : body.body.locals[id]? = some ty) :
+    localType p frame id = .ok ty := by
+  unfold localType
+  simp [found, declared, bind, Except.bind, pure, Except.pure]
+
 /-- The uncached compiler leaf used by the canonical local-layout cache. -/
 def computeLocalLayout (p : CompilerProviders.Prepared) (id : MIR.LocalId) :
     MachineHooks.M K User LocalLayout := do
   let frame ← MachineHooks.currentFrame
   let ty ← lift (localType p frame id)
   lift ((p.runtime.lookup ty).mapError toString)
+
+theorem computeLocalLayout_lookup
+    {K User : Type} (p : CompilerProviders.Prepared) (id : MIR.LocalId)
+    (ty : MIR.TyId) (layout : LocalLayout) (state : MachineHooks.State K User)
+    (frame : ActualFrame)
+    (current : MachineHooks.currentFrame state = .ok frame state)
+    (typed : localType p frame id = .ok ty)
+    (looked : p.runtime.lookup ty = .ok layout) :
+    computeLocalLayout p id state = .ok layout state := by
+  unfold computeLocalLayout lift
+  simp [current, typed, looked, Except.mapError, bind, Bind.bind, EStateM.bind,
+    pure, EStateM.pure]
 
 /-- Complete source layout_of_local for the actual current frame: a cached
 layout bypasses lookup; debug compatibility runs before cache mutation. -/

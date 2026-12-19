@@ -54,6 +54,17 @@ def scalarClass (facts : CompilerFacts.Context) (ty : TyId) : Result ScalarTypeC
   | .functionPointer => pure .functionPointer
   | _ => throw (.invalidProgram "invalid MIR scalar operand compiler type")
 
+theorem scalarClass_signedInteger
+    (facts : CompilerFacts.Context) (ty : TyId) (value : TypeNode) (kind : IntegerKind)
+    (nodeEq : facts.runtime.node ty = .ok value)
+    (shape : value.shapeKind = .int)
+    (signed : value.shapeMetadata.signedKind = some (.known kind))
+    (isSigned : kind.signed = true) :
+    scalarClass facts ty = .ok (.integer kind) := by
+  unfold scalarClass integerKind node metadata
+  simp [nodeEq, Except.mapError, shape, signed, isSigned, Bool.not_true, dite_eq_left,
+    bind, Except.bind, pure, Except.pure]
+
 def metadataLayout (facts : CompilerFacts.Context) (pointer : TyId) : Result LocalLayout := do
   let pointee ← query "builtin_deref" (CompilerFacts.requiredType facts pointer "builtin_deref_explicit")
   let ty ← query "ptr_metadata_ty" (CompilerFacts.requiredType facts pointee "pointer_metadata_type")

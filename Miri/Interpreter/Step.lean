@@ -132,6 +132,21 @@ def step (hooks : Hooks) (choice : C) (state : State) : StepResult State Bool :=
         return finishStatement (state.stack.frames.size - 1) (evalStatement hooks choice stmt state)
       | none => return runTerminator hooks choice block.terminator state
 
+/-- A terminator step is the pre-hook, then the terminator, and a successful
+terminator reports progress without a second location update. -/
+theorem step_terminator_ok
+    (hooks : Hooks) (choice : C) (entry mid after : State)
+    (frame : Frame P L E) (loc : Location) (block : BasicBlock)
+    (current : entry.stack.currentFrame? = some frame)
+    (atLoc : frame.location = .mir loc)
+    (found : frame.body.basicBlocks[loc.block]? = some block)
+    (past : block.statements[loc.statementIndex]? = none)
+    (pre : hooks.beforeTerminator choice entry = (mid, .ok ()))
+    (ran : hooks.terminator choice block.terminator mid = (after, .ok ())) :
+    step hooks choice entry = (after, .ok true) := by
+  unfold step runTerminator
+  simp only [Id.run, pure, Pure.pure, current, atLoc, found, past, pre, ran, finish, Except.map]
+
 /-- Relational semantics quantifies over permitted explicit choice inputs.
 No enumeration or finite-support assumption is imposed on machine choices. -/
 def AllowedStep (hooks : Hooks) (allowedChoice : State → C → Prop)

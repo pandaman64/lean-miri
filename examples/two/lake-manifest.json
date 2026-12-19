@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "«lean-miri»",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../..",
+   "copy": false,
+   "configFile": "lakefile.lean"}],
+ "name": "two",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

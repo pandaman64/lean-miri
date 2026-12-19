@@ -30,6 +30,28 @@ def scalar (p : CompilerProviders.Prepared) : ExecutionScalar.Leaves S C :=
     metadataLayout := fun _ ty => physical (CompilerExecutionProviders.metadataLayout context ty)
     unitLayout := fun _ => lift (CompilerFacts.unitLayout context) }
 
+theorem classify_signedInteger
+    {S C : Type} (p : CompilerProviders.Prepared) (choice : C) (ty : TypeId) (state : S)
+    (value : TypeNode) (kind : Miri.MIR.IntegerKind)
+    (nodeEq : p.lifecycle.calls.symbols.facts.context.runtime.node ty = .ok value)
+    (shape : value.shapeKind = .int)
+    (signed : value.shapeMetadata.signedKind = some (.known kind))
+    (isSigned : kind.signed = true) :
+    (scalar p).classify choice ty state = .ok (.integer kind) state := by
+  unfold scalar physical
+  have classified := CompilerExecutionProviders.scalarClass_signedInteger
+    p.lifecycle.calls.symbols.facts.context ty value kind nodeEq shape signed isSigned
+  simp [classified, pure, EStateM.pure]
+
+theorem overflowLayout_found
+    {S C : Type} (p : CompilerProviders.Prepared) (choice : C)
+    (element tuple : LocalLayout) (state : S)
+    (found : p.lifecycle.calls.symbols.facts.context.runtime.overflowTupleLayout element =
+      .ok tuple) :
+    (scalar p).overflowLayout choice element state = .ok tuple state := by
+  unfold scalar lift
+  simp [found, Except.mapError, pure, EStateM.pure]
+
 def discriminant (p : CompilerProviders.Prepared)
     (scalarMayBeNull : C → Scalar Provenance → RvalueM S Bool) :
     ExecutionLeaves.Discriminant S C :=

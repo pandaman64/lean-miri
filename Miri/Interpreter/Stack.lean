@@ -94,7 +94,9 @@ namespace Frame
 /-- The source `push_stack_frame_raw` initialization: one dead, uncached
 local state for each MIR local declaration. The other frame fields are
 required inputs; no body, return place, instance, or machine extra is
-invented here. -/
+invented here. `pushStackFrameDone` then makes `_0` and the body's
+always-live variables and temporaries into `localIsLiveUninit` slots and
+sets the location to `bb0[0]`. -/
 def create (loadedBody : LoadedBody) (functionInstance : FrameInstance) (extra : Extra)
     (returnContinuation : ReturnContinuation) (returnPlace : RuntimeStackPlace Prov)
     (initialSpan : SpanRef) (localsIdentity : LocalsIdentity) : Frame Prov Layout Extra :=
@@ -157,6 +159,13 @@ def getOrCacheLocalLayout (self : Frame Prov Layout Extra) (localId : LocalId)
       let locals := self.locals.set localId { state with layout := some computed } h
       return ({ self with locals }, computed)
     throw (.invalidLocal localId self.locals.size)
+
+/-- One local of the frame produced by `push_stack_frame_done`: return place
+`_0`, and every variable or temporary with no `StorageLive` or `StorageDead`
+in the body. `Frame.create` still starts every local dead, matching
+`push_stack_frame_raw`. -/
+def localIsLiveUninit (frame : Frame Prov Layout Extra) (id : LocalId) : Prop :=
+  ∃ h : id < frame.locals.size, (frame.locals[id]'h).isLiveUninit
 
 def setLocation (self : Frame Prov Layout Extra) (location : FrameLocation) :
     Except StackError (Frame Prov Layout Extra) := do

@@ -124,6 +124,25 @@ def beforeStackPop : M K User Unit := do
     | throw (.invalidProgram "stack pop missing user relevant frame")
   if index == stack.frames.size - 1 then setCache (computeTop stack 1)
 
+/-- A cached top frame rewrites that cache to the frame below it. -/
+theorem beforeStackPop_atTop (state : State K User) (thread : ThreadRecord) (index : Nat)
+    (activeThread : state.machine.threads.activeThread? = some thread)
+    (cached : thread.topUserRelevantFrame = some index)
+    (atTop : index = state.stack.frames.size - 1) :
+    beforeStackPop state =
+      .ok () {state with machine := {state.machine with threads := {
+        state.machine.threads with threads := state.machine.threads.threads.mapIdx fun i t =>
+          if i == state.machine.threads.activeThread.toNat then
+            {t with topUserRelevantFrame := computeTop state.stack 1} else t}}} := by
+  have runGet : (get : M K User (State K User)) state = .ok state state := rfl
+  have topEq : top state.stack thread.topUserRelevantFrame = some index := by
+    simp [top, cached]
+  have same : (index == state.stack.frames.size - 1) = true := by
+    rw [atTop]
+    simp 
+  simp only [beforeStackPop, active, bind, EStateM.bind, runGet, activeThread, pure, EStateM.pure,
+    topEq, same, ite_true, setCache, modify, modifyGet, MonadStateOf.modifyGet, EStateM.modifyGet]
+
 def currentUserRelevantSpan (debugAssertions : Bool) (dummy : SpanRef) : M K User SpanRef := do
   let thread ← active
   let stack := (← get).stack

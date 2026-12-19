@@ -46,6 +46,14 @@ def field (world : RuntimeArrayTypes.World) (layout : LocalLayout) (index : Nat)
     pure element
   else metadataResult (world.metadata.field layout index)
 
+theorem field_of_metadata
+    (world : RuntimeArrayTypes.World) (layout : LocalLayout) (index : Nat) (target : LocalLayout)
+    (absent : world.entries.any (·.value.ty == layout.ty) = false)
+    (found : world.metadata.field layout index = .ok target) :
+    field world layout index = .ok target := by
+  unfold field metadataResult
+  simp [absent, found, Except.mapError]
+
 /-- Exact source ABI shape assertion, including provenance restriction on
 non-pointer scalars. It does not validate initialized scalar values. -/
 def assertAbi (target : RuntimeTargetDataLayout) (value : Immediate Provenance) (layout : LayoutData) :

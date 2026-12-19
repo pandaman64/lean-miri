@@ -1,0 +1,13 @@
+name = "two"
+version = "0.1.0"
+defaultTargets = ["Safety"]
+
+[[require]]
+name = "«lean-miri»"
+path = "../.."
+
+[[lean_lib]]
+name = "Generated"
+
+[[lean_lib]]
+name = "Safety"

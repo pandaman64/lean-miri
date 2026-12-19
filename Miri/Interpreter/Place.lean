@@ -37,7 +37,7 @@ private def placeLift (value : Except StepError A) : PlaceM S A :=
 @[simp] theorem placeLift_ok (value : A) :
     placeLift (.ok value) = (pure value : PlaceM S A) := rfl
 
-private def stackLift (value : Except StackError A) : PlaceM S A :=
+def stackLift (value : Except StackError A) : PlaceM S A :=
   placeLift (value.mapError .stack)
 /-- Successful stack results lift without changing interpreter state. -/
 @[simp] theorem stackLift_ok (value : A) :
