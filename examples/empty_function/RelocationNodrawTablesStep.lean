@@ -15,7 +15,7 @@ theorem step (before : ChoiceExecution.S) (hooks : ChoiceExecution.H)
     (tracker : MachineHooks.BorrowState) (provenance : CtfeProvenance) (offset : UInt64)
     (admission : RawRootAdmission.Normal before.memory provenance.allocId)
     (enabled : before.borrowTracker = some tracker)
-    (room : tracker.global.nextPointerTag.value.toNat+1 < 2^64)
+    (room : tracker.global.nextPointerTag.value+1 < 2^64)
     (width : hooks.arithmetic = ⟨Size.ofBytes 8⟩)
     (classification : (∃ base,before.user.addresses.baseAddr.find? (fun row => row.allocId == provenance.allocId) = some ⟨provenance.allocId,base⟩) ∨
       ∃ info,before.memory.getAllocInfo provenance.allocId = .ok info ∧ info.kind = .typeId ∧ before.memory.isAllocLive provenance.allocId = true) :

@@ -14,9 +14,9 @@ open Lean
 private def trueRefl : Expr :=
   mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (toExpr true)
 
-@[noinline] def checkedAllocId (value : UInt64)
-    (success : (Memory.AllocId.ofUInt64 value).isSome = true) : Memory.AllocId :=
-  checkedSome (Memory.AllocId.ofUInt64 value) success
+@[noinline] def checkedAllocId (value : Nat)
+    (success : (Memory.AllocId.ofNat value).isSome = true) : Memory.AllocId :=
+  checkedSome (Memory.AllocId.ofNat value) success
 
 @[noinline] def checkedCtfe (id : Memory.AllocId) (immutable sharedRef : Bool)
     (success : (Memory.CtfeProvenance.fromParts (id, immutable, sharedRef)).toOption.isSome = true) :

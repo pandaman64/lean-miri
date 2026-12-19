@@ -456,7 +456,7 @@ private def terminalDiagnostic (prepared : Input.EvalPreparation.Prepared)
   let extras := state.machine.user.user.payload.payload.runtime.extras
   let traces := extras.allocations.filterMap fun (id, extra) => do
     let trace ← extra.backtrace
-    return Lean.Json.mkObj [("allocation_id", toJson id.value.toNat),
+    return Lean.Json.mkObj [("allocation_id", toJson id.value),
       ("frames", .arr (trace.map fun (fnInstance, span) => Lean.Json.mkObj [
         ("instance_id", toJson fnInstance), ("span_id", toJson span.id)]))]
   return Lean.Json.mkObj (fields ++ [("allocation_backtraces", .arr traces)])

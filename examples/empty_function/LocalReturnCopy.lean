@@ -203,13 +203,17 @@ theorem copy_no_validate [DecidableEq K] (access : ValidityMachine.Access K U)
     (abiOff : compiler.debugAbiCheck = fun _ _ => pure ())
     (compatible : copy.compatible unit unit = .ok true)
     (padding : copy.hasPadding unit = .ok true)
-    (noClocks : frame.extra.dataRace = none) :
+    (noClocks : frame.extra.dataRace = none)
+    (deinitOff : access.deinitMovedPlace = false) :
     copyRuntimePlaceNoValidate (ValidityMachine.placeHooks access allocation compiler) copy choice
       ⟨.immediate .uninit,unit⟩ (destination frames frame id unit) false
       (LocalUnit.current frames frame machine) =
       .ok () (LocalUnit.current frames frame machine) := by
+  have takeDeinit : (ValidityMachine.placeHooks access allocation compiler).takePendingMoveDeinit = pure false := by
+    simp only [ValidityMachine.placeHooks, PlaceMachine.placeHooks, PlaceMachine.takePendingMoveDeinit, deinitOff]
+    rfl
   simp only [copyRuntimePlaceNoValidate, destination, compatible, placeLift_ok,
-    bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure, Bool.not_true,
+    takeDeinit, bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure, Bool.not_true,
     Bool.false_and, Bool.false_eq_true, ↓reduceIte, padding, Bool.not_false,
     sized, Bool.false_or, bne_self_eq_false]
   exact write_cached access allocation compiler choice frames frame machine id slot unit atSlot live sized
@@ -286,7 +290,7 @@ theorem copy_no_validate [DecidableEq K] (access : ValidityMachine.Access K U)
     simp [CompilerCopy.hasPadding, metadata.unitBackend, pure, Except.pure]
   have written := copy_no_validate s.cfg.access s.cfg.allocation s.cfg.compiler s.cfg.copy ()
     frames frame machine id slot atSlot live s.abi.ret.layout metadata.unitSized (dictionaries.debug.trans profile.debug)
-    (dictionaries.debugAbi profile.debug) compatible padding noClocks
+    (dictionaries.debugAbi profile.debug) compatible padding noClocks source.accessDeinitMovedPlace
   have valid := validate_unit s metadata profile remaining capacity positive frames frame machine id slot atSlot live cache noClocks noGhost shallow
   rw [source.projection] at valid ⊢
   unfold copyRuntimePlace

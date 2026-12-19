@@ -62,7 +62,7 @@ theorem memory_fits {budget : Nat} (before : WholeCall.State) (generation : Addr
     (descriptor : before.machine.memory.findGlobal? provenance.allocId = some
       ⟨provenance.allocId,.memory,source.byteSize,source.align,source.mutability,some (.memory source)⟩)
     (enabled : before.machine.borrowTracker = some tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat + 1 < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value + 1 < 2^64)
     (missing : before.machine.user.addresses.baseAddr.find? (fun row => row.allocId == provenance.allocId) = none)
     (metadata : before.machine.memory.getAllocInfo provenance.allocId = .ok info)
     (notDead : info.kind ≠ .dead) (notType : info.kind ≠ .typeId)
@@ -248,7 +248,7 @@ theorem memory_choices {budget : Nat} (before : WholeCall.State) (generation : A
     (descriptor : before.machine.memory.findGlobal? provenance.allocId = some
       ⟨provenance.allocId,.memory,source.byteSize,source.align,source.mutability,some (.memory source)⟩)
     (enabled : before.machine.borrowTracker = some tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat + 1 < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value + 1 < 2^64)
     (missing : before.machine.user.addresses.baseAddr.find? (fun row => row.allocId == provenance.allocId) = none)
     (metadata : before.machine.memory.getAllocInfo provenance.allocId = .ok info)
     (notDead : info.kind ≠ .dead) (notType : info.kind ≠ .typeId)

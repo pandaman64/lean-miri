@@ -1,3 +1,4 @@
+import empty_function.TagReserve
 import empty_function.TreeRuntimeInput
 import Lean
 namespace EmptyFunction.RootTagPost
@@ -14,11 +15,11 @@ theorem root (global : GlobalState) (id : AllocId) (after : GlobalState) (tag : 
     after.rootTag? id = some tag ∧
       (∀ other old, global.rootTag? other = some old → after.rootTag? other = some old) ∧
       after.protectedTags = global.protectedTags ∧ after.trackedPointerTags = global.trackedPointerTags ∧
-      global.nextPointerTag.value.toNat ≤ after.nextPointerTag.value.toNat ∧
-      after.nextPointerTag.value.toNat ≤ global.nextPointerTag.value.toNat + 1 ∧
+      global.nextPointerTag.value ≤ after.nextPointerTag.value ∧
+      after.nextPointerTag.value ≤ global.nextPointerTag.value + 1 ∧
       (after.rootPointerTags = global.rootPointerTags ∨
         (after.rootPointerTags = global.rootPointerTags.push (id,global.nextPointerTag) ∧
-          global.nextPointerTag.value.toNat < after.nextPointerTag.value.toNat)) := by
+          global.nextPointerTag.value < after.nextPointerTag.value)) := by
   cases cached : global.rootTag? id with
   | some old =>
     simp only [GlobalState.rootPointerTag,cached,pure,Except.pure] at actual
@@ -26,33 +27,12 @@ theorem root (global : GlobalState) (id : AllocId) (after : GlobalState) (tag : 
     exact ⟨cached,by intro other old present;exact present,rfl,rfl,Nat.le_refl _,by omega,Or.inl rfl⟩
   | none =>
     unfold GlobalState.rootPointerTag at actual
-    simp only [cached,GlobalState.newPointerTag,BorTag.succ] at actual
+    simp only [cached,GlobalState.newPointerTag] at actual
     split at actual
     · simp [bind,Except.bind] at actual
     · rename_i next successor
-      have notMax : global.nextPointerTag.value ≠ 18446744073709551615 := by
-        intro maximum
-        simp only [maximum,↓reduceIte] at successor
-        cases successor
-      have room : global.nextPointerTag.value.toNat+1 < 2^64 := by
-        have bounded := UInt64.toNat_lt global.nextPointerTag.value
-        have different : global.nextPointerTag.value.toNat ≠ 18446744073709551615 := by
-          intro equal
-          exact notMax (UInt64.toNat_inj.mp equal)
-        omega
-      have nextNonzero : global.nextPointerTag.value+1 ≠ 0 := by
-        intro zero
-        have sum : (global.nextPointerTag.value+1).toNat = global.nextPointerTag.value.toNat+1 := by
-          rw [UInt64.toNat_add]
-          change (global.nextPointerTag.value.toNat+1) % 2^64 = _
-          exact Nat.mod_eq_of_lt room
-        rw [zero] at sum
-        change 0 = _ at sum
-        omega
-      have nextEq : next = (⟨global.nextPointerTag.value+1,nextNonzero⟩ : BorTag) := by
-        simp only [notMax,↓reduceIte,BorTag.ofUInt64,nextNonzero,↓reduceDIte] at successor
-        exact (Option.some.inj successor).symm
-      cases nextEq
+      have nextEq := TagReserve.tag_next_eq_of_success _ _ _ successor
+      subst next
       simp only [bind,Except.bind,pure,Except.pure] at actual
       cases actual
       have missing : global.rootPointerTags.find? (fun entry => entry.1 == id) = none := by
@@ -67,27 +47,17 @@ theorem root (global : GlobalState) (id : AllocId) (after : GlobalState) (tag : 
         cases prior : global.rootPointerTags.find? (fun entry => entry.1 == other) with
         | none => simp only [prior,Option.map_none] at present;cases present
         | some entry => simpa [prior] using present
-      · change global.nextPointerTag.value.toNat ≤ (global.nextPointerTag.value+1).toNat
-        rw [UInt64.toNat_add]
-        change _ ≤ (global.nextPointerTag.value.toNat+1) % 2^64
-        rw [Nat.mod_eq_of_lt room]
+      · change global.nextPointerTag.value ≤ global.nextPointerTag.value + 1
         omega
-      · change (global.nextPointerTag.value+1).toNat ≤ global.nextPointerTag.value.toNat+1
-        rw [UInt64.toNat_add]
-        change (global.nextPointerTag.value.toNat+1) % 2^64 ≤ _
-        rw [Nat.mod_eq_of_lt room]
-        omega
+      · exact Nat.le_refl _
       · refine Or.inr ⟨rfl,?_⟩
-        change global.nextPointerTag.value.toNat < (global.nextPointerTag.value+1).toNat
-        rw [UInt64.toNat_add]
-        change _ < (global.nextPointerTag.value.toNat+1) % 2^64
-        rw [Nat.mod_eq_of_lt room]
+        change global.nextPointerTag.value < global.nextPointerTag.value + 1
         omega
 
 /-- Existing live tree shape/permissions are unchanged when the shared tag
 counter advances. Only the high-water inequality needs strengthening. -/
 def tree_mono (tree : BorrowTree) (old next : BorTag)
-    (formed : TreeRuntimeInput.TreeFormed tree old) (increasing : old.value.toNat ≤ next.value.toNat) :
+    (formed : TreeRuntimeInput.TreeFormed tree old) (increasing : old.value ≤ next.value) :
     TreeRuntimeInput.TreeFormed tree next := by
   rcases formed with ⟨rank,free,unique,accounting,clean,mapped,nodes,tags,below⟩
   refine ⟨rank,free,unique,accounting,clean,mapped,nodes,tags,?_⟩

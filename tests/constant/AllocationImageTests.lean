@@ -52,7 +52,7 @@ def main (args : List String) : IO Unit := do
   check (imported.memory.importedGlobalIds.size == decoded.document.allocations.size) "global graph lost identity"
   for node in decoded.document.allocations do
     let actual ← must (AllocationImage.runtimeId imported.memory node.id)
-    check (actual.value.toNat ≥ 100 && actual.value.toNat != node.id + 1) "source export ID was used as runtime AllocId"
+    check (actual.value ≥ 100 && actual.value != node.id + 1) "source export ID was used as runtime AllocId"
     match node.data with
     | some (.memory source) =>
       let rebuilt ← must (AllocationImage.decode runtime.target imported.memory source)

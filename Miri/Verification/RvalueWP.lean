@@ -454,7 +454,7 @@ theorem canonical_placeLayout [DecidableEq K]
     (config : ExecutionMachine.Config K U C O X Host) (limits : ExecutionMachine.Limits)
     (choice : C) (operand : OpTy Provenance) :
     (ExecutionMachine.rvalueHooks config limits).readImmediate choice operand =
-      PlaceMachine.readImmediate config.access operand := rfl
+      PlaceMachine.readImmediate (ExecutionMachine.withValidation config limits).access operand := rfl
 
 @[spec] theorem canonical_writeImmediate [DecidableEq K]
     (config : ExecutionMachine.Config K U C O X Host) (limits : ExecutionMachine.Limits)
@@ -467,22 +467,24 @@ theorem canonical_placeLayout [DecidableEq K]
     (choice : C) (source : OpTy Provenance) (dest : RuntimePlace Provenance) :
     (ExecutionMachine.rvalueHooks config limits).copyOp choice source dest =
       copyRuntimePlace (ExecutionMachine.projectionHooks config).place
-        (ExecutionMachine.withValidation config limits).copy choice source dest false := rfl
+        (ExecutionMachine.withValidation config limits).copy choice source dest false := by
+  simp only [ExecutionMachine.rvalueHooks, ExecutionMachine.projectionHooks_withValidation]
 
 @[spec] theorem canonical_copyOpAllowTransmute [DecidableEq K]
     (config : ExecutionMachine.Config K U C O X Host) (limits : ExecutionMachine.Limits)
     (choice : C) (source : OpTy Provenance) (dest : RuntimePlace Provenance) :
     (ExecutionMachine.rvalueHooks config limits).copyOpAllowTransmute choice source dest =
       copyRuntimePlace (ExecutionMachine.projectionHooks config).place
-        (ExecutionMachine.withValidation config limits).copy choice source dest true := rfl
+        (ExecutionMachine.withValidation config limits).copy choice source dest true := by
+  simp only [ExecutionMachine.rvalueHooks, ExecutionMachine.projectionHooks_withValidation]
 
 @[spec] theorem canonical_memoryCopy [DecidableEq K]
     (config : ExecutionMachine.Config K U C O X Host) (limits : ExecutionMachine.Limits)
     (choice : C) (source dest : MPlaceTy Provenance) :
     (ExecutionMachine.withValidation config limits).copy.memoryCopy choice source dest =
-      GlobalMemoryCopyMachine.typedCopy config.access config.addresses config.arithmetic
-        config.projection.dynamic config.projection.dynamicFuel config.compiler.debugAssertions
-        choice source dest := rfl
+      GlobalMemoryCopyMachine.typedCopy (ExecutionMachine.withValidation config limits).access
+        config.addresses config.arithmetic config.projection.dynamic config.projection.dynamicFuel
+        config.compiler.debugAssertions choice source dest := rfl
 
 /-- Specialize the retag scope rule without unfolding the other rvalue
 hooks of the execution machine. -/

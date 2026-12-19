@@ -3,7 +3,7 @@ import Miri.Input.AllocationImage
 
 open Miri.Memory Miri.ABI Miri.Input
 
-private def aid (n : UInt64) (h : n ≠ 0) : AllocId := ⟨n, h⟩
+private def aid (n : Nat) (h : n ≠ 0) : AllocId := ⟨n, h⟩
 
 private def payloadTag : Option GlobalAllocationPayload → Nat
   | none => 0

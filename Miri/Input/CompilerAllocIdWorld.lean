@@ -56,14 +56,14 @@ def install {P E K : Type} (world? : Option CompilerAllocIdWorld) (nodes : Array
       unless node.sourceAllocId == some row.sourceAllocId do
         throw "source AllocId graph node has a different raw identity"
       let some runtimeId := runtimeByExport[graphId]? | throw "source AllocId graph node was not imported"
-      if seenRuntime.contains runtimeId.value.toNat then throw "duplicate source AllocId runtime identity"
-      seenRuntime := seenRuntime.insert runtimeId.value.toNat true
+      if seenRuntime.contains runtimeId.value then throw "duplicate source AllocId runtime identity"
+      seenRuntime := seenRuntime.insert runtimeId.value true
       byRuntime := byRuntime.push (runtimeId, row.sourceAllocId)
       bySource := bySource.push (row.sourceAllocId, runtimeId)
   unless byRuntime.size == memory.importedGlobalIds.size do
     throw "source AllocId world does not cover every imported runtime global"
   for (_, runtimeId) in memory.importedGlobalIds do
-    unless seenRuntime.contains runtimeId.value.toNat do
+    unless seenRuntime.contains runtimeId.value do
       throw "imported runtime global has no source AllocId witness"
   return MemoryState.setSourceAllocIdCrosswalks
       { memory with

@@ -38,10 +38,10 @@ theorem protect (s : Static) (metadata : Metadata s) (profile : Profile s)
         input.tracker enabled frameBorrow place.layout id offset parent resolve error classified
     | ok info =>
       by_cases data : info.kind = .liveData
-      · rcases ResourceFailures.tag_total input.tracker.global with ⟨maximum,failed⟩ |
+      · rcases ResourceFailures.tag_total input.tracker.global with ⟨_maximum,failed⟩ |
           ⟨global,tagged,room,counter,roots,protectors,tracked⟩
-        · exact ProtectionStops.maximum s metadata profile place.place frames frame before input.tracker
-            place.layout enabled maximum
+        · exact ProtectionStops.tag_failure s metadata profile place.place frames frame before input.tracker
+            place.layout enabled failed
         · exact CanonicalLiveProtection.protect s metadata profile p input place.place
             place.layout place.sizedMetadata place.alignmentCache frames frame before enabled frameBorrow
             memory addresses runtime noRace effective global input.tracker.global.nextPointerTag tagged

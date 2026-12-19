@@ -29,6 +29,9 @@ structure Fields (p : CompilerProviders.Prepared) (image : AllocationImage.Impor
   enforce : config.compiler.enforceValidity = fun _ _ => ValidityMachine.enforceValidity
   localSpan : config.compiler.localSpan = CompilerFrameContext.localSpan p
   validate : config.compiler.validate = validation p image bytes options leaves remaining
+  deinitMovedPlace : config.deinitMovedPlace = false
+  accessDeinitMovedPlace : config.access.deinitMovedPlace = false
+  takePendingMoveDeinit : config.projection.place.takePendingMoveDeinit = pure false
 
  theorem fields_of_make (p : CompilerProviders.Prepared) (image : AllocationImage.Imported)
     (bytes : CompilerGlobalBytes.Prepared) (options : EvalConfigurationCore.Options)
@@ -54,5 +57,17 @@ structure Fields (p : CompilerProviders.Prepared) (image : AllocationImage.Impor
     simp only [EvalPlaceConstruction.compiler, validation, EvalConfigurationCore.make_eq_context, Except.map]
     cases result : EvalConfigurationCore.makeWithForeignContext (Assembly := Unit)
       p image bytes options leaves () none none remaining <;> rfl
+
+theorem Fields.bound_place {p image bytes options leaves remaining config}
+    (fields : Fields p image bytes options leaves remaining config)
+    (limits : ExecutionMachine.Limits) :
+    (ExecutionMachine.projectionHooks (ExecutionMachine.withValidation config limits)).place =
+      config.projection.place := by
+  simp only [ExecutionMachine.projectionHooks, ExecutionMachine.withValidation,
+    ExecutionMachine.deinitEnabled, fields.deinitMovedPlace, fields.accessDeinitMovedPlace,
+    Bool.false_or]
+  have takeEq : PlaceMachine.takePendingMoveDeinit false = config.projection.place.takePendingMoveDeinit := by
+    rw [fields.takePendingMoveDeinit]; rfl
+  rw [takeEq]
 
 end EmptyFunction.BodyPlaceDictionaries

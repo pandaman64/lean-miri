@@ -1,3 +1,4 @@
+import empty_function.TagReserve
 import empty_function.AddressRacePost
 import empty_function.ChoiceProjection
 import Miri.Interpreter.PointerSource
@@ -13,33 +14,22 @@ set_option maxHeartbeats 4000000
 /-- Actual first-root tag construction from raw counter room. Both cached and
 uncached runtime target IDs are admitted, with no compiler raw-ID conflation. -/
 theorem root_tag_room (global : GlobalState) (id : AllocId)
-    (room : global.nextPointerTag.value.toNat + 1 < 2^64) :
+    (room : global.nextPointerTag.value + 1 < 2^64) :
     ∃ after tag, global.rootPointerTag id = .ok (after,tag) ∧
       after.protectedTags = global.protectedTags ∧
       after.trackedPointerTags = global.trackedPointerTags := by
   cases cached : global.rootTag? id with
   | some tag => exact ⟨global,tag,GlobalState.rootPointerTag_existing global id tag cached,rfl,rfl⟩
   | none =>
-    have notMax : global.nextPointerTag.value ≠ 18446744073709551615 := by
-      intro maximum
-      rw [maximum] at room
-      contradiction
-    have nonzero : global.nextPointerTag.value + 1 ≠ 0 := by
-      intro zero
-      have actual : (global.nextPointerTag.value+1).toNat = global.nextPointerTag.value.toNat+1 := by
-        rw [UInt64.toNat_add]
-        change (global.nextPointerTag.value.toNat+1) % 2^64 = _
-        exact Nat.mod_eq_of_lt room
-      rw [zero] at actual
-      change 0 = _ at actual
+    have bound : global.nextPointerTag.value < 18446744073709551615 := by
+      change global.nextPointerTag.value < 18446744073709551615
       omega
-    let successor : BorTag := ⟨global.nextPointerTag.value+1,nonzero⟩
     let after : GlobalState := {global with
-      nextPointerTag := successor
+      nextPointerTag := BorTag.succUnbounded global.nextPointerTag
       rootPointerTags := global.rootPointerTags.push (id,global.nextPointerTag)}
     refine ⟨after,global.nextPointerTag,?_,rfl,rfl⟩
-    simp [after,successor,GlobalState.rootPointerTag,GlobalState.newPointerTag,cached,
-      BorTag.succ,notMax,BorTag.ofUInt64,nonzero,bind,Except.bind,pure,Except.pure]
+    simp [after,GlobalState.rootPointerTag,GlobalState.newPointerTag,cached,
+      TagReserve.tag_next_of_room _ _ bound,bind,Except.bind,pure,Except.pure]
 open Lean Elab Tactic
 private def target64 : Miri.Memory.PointerArithmetic := ⟨Size.ofBytes 8⟩
 
@@ -136,7 +126,7 @@ theorem memory_no_reuse (before : WholeCall.State) (generation : AllocAddresses.
     (descriptor : before.machine.memory.findGlobal? provenance.allocId = some
       ⟨provenance.allocId,.memory,source.byteSize,source.align,source.mutability,some (.memory source)⟩)
     (enabled : before.machine.borrowTracker = some tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat + 1 < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value + 1 < 2^64)
     (missing : before.machine.user.addresses.baseAddr.find? (fun row => row.allocId == provenance.allocId) = none)
     (metadata : before.machine.memory.getAllocInfo provenance.allocId = .ok info)
     (notDead : info.kind ≠ .dead) (notType : info.kind ≠ .typeId)
@@ -202,7 +192,7 @@ theorem memory_reuse_pool (before : WholeCall.State) (generation : AllocAddresse
     (descriptor : before.machine.memory.findGlobal? provenance.allocId = some
       ⟨provenance.allocId,.memory,source.byteSize,source.align,source.mutability,some (.memory source)⟩)
     (enabled : before.machine.borrowTracker = some tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat + 1 < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value + 1 < 2^64)
     (missing : before.machine.user.addresses.baseAddr.find? (fun row => row.allocId == provenance.allocId) = none)
     (metadata : before.machine.memory.getAllocInfo provenance.allocId = .ok info)
     (notDead : info.kind ≠ .dead) (notType : info.kind ≠ .typeId)
@@ -290,7 +280,7 @@ theorem memory_reuse_empty (before : WholeCall.State) (generation : AllocAddress
     (descriptor : before.machine.memory.findGlobal? provenance.allocId = some
       ⟨provenance.allocId,.memory,source.byteSize,source.align,source.mutability,some (.memory source)⟩)
     (enabled : before.machine.borrowTracker = some tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat + 1 < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value + 1 < 2^64)
     (missing : before.machine.user.addresses.baseAddr.find? (fun row => row.allocId == provenance.allocId) = none)
     (metadata : before.machine.memory.getAllocInfo provenance.allocId = .ok info)
     (notDead : info.kind ≠ .dead) (notType : info.kind ≠ .typeId)
@@ -350,7 +340,7 @@ theorem memory_cached (before : ChoiceExecution.S) (hooks : ChoiceExecution.H)
     (descriptor : before.memory.findGlobal? provenance.allocId = some
       ⟨provenance.allocId,.memory,source.byteSize,source.align,source.mutability,some (.memory source)⟩)
     (enabled : before.borrowTracker = some tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat + 1 < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value + 1 < 2^64)
     (cached : before.user.addresses.baseAddr.find? (fun row => row.allocId == provenance.allocId) = some ⟨provenance.allocId,base⟩)
     (width : hooks.arithmetic = ⟨Size.ofBytes 8⟩) :
     ∃ tag final, PointerSource.globalRootPointer ChoiceExecution.tapeAccess hooks externStatic

@@ -43,7 +43,7 @@ def initial : IO (MachineHooks.State Unit (List String)) := do
     vectorClocks := [{ clock := VClock.newWithIndex idx (← timestamp 3) }] }
   return ⟨⟨#[frame]⟩, ⟨memory, some ⟨{ Miri.TreeBorrows.GlobalState.new with nextPointerTag := ⟨2, by decide⟩ }, .Default⟩,
     some global, ThreadManager.initial false,
-    Std.ExtTreeMap.ofArray #[(allocId, VClockAlloc.newAllocation (ByteSize.ofU64 1 (by decide)) (← timestamp 9) idx)], #[], []⟩⟩
+    Std.ExtTreeMap.ofArray #[(allocId, VClockAlloc.newAllocation (ByteSize.ofU64 1 (by decide)) (← timestamp 9) idx)], #[], [], false⟩⟩
 def blocked (message : String) : MachineHooks.M Unit (List String) A := throw (.unsupported message)
 def storage : MachineHooks.StorageHooks Unit (List String) := {
   veryTriviallySized := fun _ => .ok true

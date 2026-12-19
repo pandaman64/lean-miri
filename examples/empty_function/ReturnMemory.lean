@@ -240,6 +240,7 @@ structure Fields (config : WholeCall.Config) : Prop where
   have copied : copyRuntimePlaceNoValidate s.cfg.projection.place s.cfg.copy ()
       ⟨.immediate .uninit,s.abi.ret.layout⟩ ⟨.memory place.mplace,place.layout⟩ true state = .ok () state := by
     simp only [copyRuntimePlaceNoValidate,layout,compatible,placeLift_ok,padding,
+      fields.takePendingMoveDeinit,
       bind,Bind.bind,EStateM.bind,pure,Pure.pure,EStateM.pure,metadata.unitSized,
       Bool.not_true,Bool.false_and,Bool.false_or,Bool.false_eq_true,↓reduceIte,bne_self_eq_false]
     simpa only [layout] using written

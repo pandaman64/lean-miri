@@ -166,8 +166,16 @@ def main : IO Unit := do
   let failCompat := { hooks with checkArgumentCompat := fun _ _ _ => log "compat" false }
   let (state, result) := Call.run (Call.passArgument failCompat () (.InPlace mplace) layout layout 0 ⟨1, #[]⟩ 0 false) {}
   check (!result.isOk && state.trace == ["compat"]) "ABI mismatch before live"
-  let request : CallRequest Unit Unit Bool TestAbi := ⟨.Instance 0, false,
-    some ⟨#[layout], layout, true, false, 1⟩, #[.InPlace mplace], false, runtimePlace, some 1, .Continue⟩
+  let request : CallRequest Unit Unit Bool TestAbi := {
+    callee := .Instance 0
+    callerAbi := false
+    callerFnAbi := some ⟨#[layout], layout, true, false, 1⟩
+    args := #[.InPlace mplace]
+    withCallerLocation := false
+    destination := runtimePlace
+    target := some 1
+    unwind := .Continue
+  }
   let (state, result) := Call.run (Call.initFnCall hooks () 4 request) {}
   check result.isOk "init call"
   check (state.trace == ["findMir", "requiresLocation", "fnAbi", "targetFeatures", "placeToOp", "pushRaw", "nonCapturing",
@@ -249,8 +257,13 @@ def main : IO Unit := do
   let (state, result) := Call.run (Call.initFnCall variadic () 4 { request with callerFnAbi := some variadicAbi }) {}
   check (result.isOk && state.frame.vaList.size == 1 && state.trace.contains "writePointerToMemory") "varargs initialize and ownership"
   let tailFrame := { frame with returnContinuation := .goto (some 7) .Continue }
-  let evaluated : EvaluatedCall Unit Unit Bool TestAbi := ⟨request.callee, request.args, false,
-    request.callerFnAbi, false⟩
+  let evaluated : EvaluatedCall Unit Unit Bool TestAbi := {
+    callee := request.callee
+    args := request.args
+    callerAbi := false
+    fnAbi := request.callerFnAbi
+    withCallerLocation := false
+  }
   let (state, result) := Call.run (Call.initFnTailCall hooks () 4 evaluated) { frame := tailFrame, index := 1 }
   check (result.isOk && state.index == 1 && state.trace.head? == some "popRaw" &&
     state.trace.getLast? == some "cleanup" && !state.trace.contains "protect") "tail call copies args before pop, cleanup after init"

@@ -46,7 +46,7 @@ private def showScalar (layout : TargetDataLayout) (value : Scalar CtfeProvenanc
       | .error reason => throw (IO.userError s!"pointer scalar decode failed: {reason}")
     match pointer.provenance with
     | some provenance =>
-      return s!"P:{value.size.bytes.toNat}:{pointer.offset.bytes.toNat}:{provenance.allocId.value.toNat}"
+      return s!"P:{value.size.bytes.toNat}:{pointer.offset.bytes.toNat}:{provenance.allocId.value}"
     | none => return s!"P:{value.size.bytes.toNat}:{pointer.offset.bytes.toNat}:0"
   let int ← match value.toScalarInt with
     | .ok int => pure int

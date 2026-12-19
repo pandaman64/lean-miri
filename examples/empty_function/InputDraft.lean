@@ -392,17 +392,17 @@ structure AllocatorRepresentation (before : State) : Prop where
   basesIssued : ∀ row ∈ before.machine.user.addresses.baseAddr,
     row.allocId ∈ before.machine.memory.issuedIds
   issued : ∀ id ∈ before.machine.memory.issuedIds,
-    id.value.toNat < before.machine.memory.nextAllocId.toNat
+    id.value < before.machine.memory.nextAllocId
   live : ∀ id ∈ before.machine.memory.live,
-    id.value.toNat < before.machine.memory.nextAllocId.toNat
+    id.value < before.machine.memory.nextAllocId
   global : ∀ row ∈ before.machine.memory.globals,
-    row.allocId.value.toNat < before.machine.memory.nextAllocId.toNat
+    row.allocId.value < before.machine.memory.nextAllocId
   dead : ∀ id ∈ before.machine.memory.dead,
-    id.value.toNat < before.machine.memory.nextAllocId.toNat
+    id.value < before.machine.memory.nextAllocId
   functions : ∀ id ∈ before.machine.memory.extraFnPtrIds,
-    id.value.toNat < before.machine.memory.nextAllocId.toNat
+    id.value < before.machine.memory.nextAllocId
   vaLists : ∀ id ∈ before.machine.memory.vaListIds,
-    id.value.toNat < before.machine.memory.nextAllocId.toNat
+    id.value < before.machine.memory.nextAllocId
   sourceIds : before.machine.memory.sourceAllocIdWorldActive = true →
     ∀ row ∈ before.machine.memory.sourceAllocIdByRuntime,
       row.2.toNat < before.machine.memory.sourceAllocIdNext.toNat

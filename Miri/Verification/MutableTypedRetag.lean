@@ -259,25 +259,17 @@ theorem retag_place [DecidableEq K] (hooks : Hooks K U) (budget : Nat)
 /-- The real per-call tag counter chooses the old counter value and
 advances it, provided the source u64 counter is not exhausted. -/
 theorem allocate_tag (global : GlobalState)
-    (room : global.nextPointerTag.value ≠ 18446744073709551615) :
+    (room : global.tagSupplyMode = .u64 → global.nextPointerTag.value < 18446744073709551615) :
     ∃ next, global.newPointerTag = .ok (next, global.nextPointerTag) := by
-  let current := global.nextPointerTag.value
-  have bound : current.toNat + 1 < 2 ^ 64 := by
-    have maxBound := current.toNat_lt
-    have notMax : current.toNat ≠ 18446744073709551615 := by
-      intro reaches
-      apply room
-      apply UInt64.toNat_inj.mp
-      exact reaches
-    omega
-  have nonzero : current + 1 ≠ 0 := by
-    intro zero
-    have sum : (current + 1).toNat = current.toNat + 1 := by
-      simp [UInt64.toNat_add, Nat.mod_eq_of_lt bound]
-    simp [zero] at sum
-  refine ⟨{global with nextPointerTag := ⟨current + 1, nonzero⟩}, ?_⟩
-  have nonzeroActual : global.nextPointerTag.value + 1 ≠ 0 := nonzero
-  simp [GlobalState.newPointerTag, BorTag.succ, room, BorTag.ofUInt64, current, nonzeroActual]
+  have nonzero : global.nextPointerTag.value + 1 ≠ 0 := Nat.succ_ne_zero _
+  refine ⟨{global with nextPointerTag := ⟨global.nextPointerTag.value + 1, nonzero⟩}, ?_⟩
+  cases hm : global.tagSupplyMode with
+  | u64 =>
+    have hlt : global.nextPointerTag.value < UInt64.size - 1 := room hm
+    simp only [GlobalState.newPointerTag, hm, BorTag.next, BorTag.succ, if_pos hlt, BorTag.ofNat,
+      dif_neg nonzero]
+  | unbounded =>
+    simp [GlobalState.newPointerTag, hm, BorTag.next, BorTag.succUnbounded]
 
 /-- Select the pinned mutable FnEntry policy from the real compiler
 queries, including its conditional no-writable attribute query. -/

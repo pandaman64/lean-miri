@@ -741,7 +741,7 @@ def main (args : List String) : IO Unit := do
   check (rootEvent < initializerEvent && initializerEvent < beforeEvent && beforeEvent < adjustEvent &&
     adjustEvent < readEvent) "global initialization/read hook order"
   check (normal.machine.returnMemory.memory.importedGlobalIds.all (fun (source,runtime) =>
-    runtime.value.toNat >= 100 && runtime.value.toNat != source)) "source IDs used as runtime allocation identities"
+    runtime.value >= 100 && runtime.value != source)) "source IDs used as runtime allocation identities"
   check ((events.toList.filter (· == "initializer")).length == 1) "initializer caching/order"
   let (panic,panicOutcome) ← runCase p "root" 4294967295
   check (panicOutcome == Except.error (StepError.machineStop "assertion panic")) "global-based overflow did not panic"

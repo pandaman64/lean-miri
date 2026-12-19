@@ -52,7 +52,8 @@ theorem rejected_source_pointer (config : PlaceMachine.AccessConfig Unit Unit)
       before.machine.memory ⟨before.machine, none⟩ source size = result)
     (failed : result.outcome = .error message)
     (post : RvalueImmTy Provenance → MachineHooks.State Unit Unit → Prop)
-    (onError : StepError → MachineHooks.State Unit Unit → Prop) :
+    (onError : StepError → MachineHooks.State Unit Unit → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     wp (do
       GlobalMemoryCopyMachine.genericCopy config addresses arithmetic source destination size 1 true
       PlaceMachine.readImmediate config operand) post onError before ↔

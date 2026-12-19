@@ -6,7 +6,7 @@ set_option maxHeartbeats 4000000
 /-- A child tag reserved before lazy conversion is below all subsequently
 fresh tags and absent from the old root cache. -/
 def Fence (global : GlobalState) (reserved : BorTag) : Prop :=
-  reserved.value.toNat < global.nextPointerTag.value.toNat ∧
+  reserved.value < global.nextPointerTag.value ∧
     ∀ row ∈ global.rootPointerTags, row.2 ≠ reserved
 
 private theorem member (global : GlobalState) (id : AllocId) (tag : BorTag)
@@ -47,9 +47,9 @@ theorem root (global after : GlobalState) (id : AllocId) (tag reserved : BorTag)
 /-- Ordinary pre-call root high water gives the initial exclusion; no empty
 root cache or pre-materialization order is imposed. -/
 theorem initial (before after : GlobalState) (reserved : BorTag)
-    (old : ∀ row ∈ before.rootPointerTags, row.2.value.toNat < reserved.value.toNat)
+    (old : ∀ row ∈ before.rootPointerTags, row.2.value < reserved.value)
     (same : after.rootPointerTags = before.rootPointerTags)
-    (above : reserved.value.toNat < after.nextPointerTag.value.toNat) : Fence after reserved := by
+    (above : reserved.value < after.nextPointerTag.value) : Fence after reserved := by
   refine ⟨above,?_⟩
   intro row present equal
   rw [same] at present

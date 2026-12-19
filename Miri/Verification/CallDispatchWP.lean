@@ -301,10 +301,22 @@ def dispatchStepPre (h : Hooks) (choice : C) (request : Request)
           request.destination request.target) (fun _ => post none) onError
       | .Virtual definition slot => withAbi fun abi state =>
         if request.args.isEmpty then onError (.invalidProgram "virtual call missing receiver") state
-        else actionPre (h.resolveVirtual choice callee definition slot abi request.args)
-          (fun (concrete, abi, args) =>
-            post (some { request with callee := .Instance concrete, callerFnAbi := some abi, args }))
-          onError state
+        else
+          let step (argsForResolve : Array (FnArg P)) :=
+            actionPre (h.resolveVirtual choice callee definition slot abi argsForResolve)
+              (fun (concrete, abi, args) =>
+                post (some { request with callee := .Instance concrete, callerFnAbi := some abi, args }))
+              onError
+          match request.args[0]? with
+          | some (FnArg.InPlace receiverPlace (some snap)) =>
+            actionPre (h.restoreInPlaceMovedBytes choice snap receiverPlace) (fun _ =>
+              let restoredArgs :=
+                if bound : 0 < request.args.size then
+                  request.args.set 0 (FnArg.InPlace receiverPlace none) bound
+                else
+                  request.args
+              step restoredArgs) onError state
+          | _ => step request.args state
       | .Item _ | .Shim _ => withAbi fun abi =>
         actionPre (h.findMirOrEvalFn choice callee abi request.args request.destination request.target request.unwind)
           (fun | none => post none
@@ -314,25 +326,42 @@ def dispatchStepPre (h : Hooks) (choice : C) (request : Request)
                      request.destination (.goto request.target request.unwind) (post none) onError scope) onError) onError)
       onError
 
+private theorem array_append_empty {α : Type} (xs : Array α) : xs ++ #[] = xs := by
+  cases xs
+  simp
+
 set_option maxHeartbeats 600000 in
 theorem actionPre_dispatchStep (h : Hooks) (choice : C) (request : Request)
     (post : Option Request → S → Prop) (onError : Errors)
-    (scope : CallWP.RetagPullback h choice := CallWP.abstractRetagPullback h choice) :
+    (scope : CallWP.RetagPullback h choice := CallWP.abstractRetagPullback h choice)
+    (hDeinit : h.deinitMovedPlace = false) (hTemps : request.tempAllocs.isEmpty = true) :
     actionPre (Call.initFnCallStep h choice request) post onError =
       dispatchStepPre h choice request post onError scope := by
+  have hCleanup : ∀ {A : Type} (act : CallM S A),
+      Call.cleanupTempArgsOnError h choice request.tempAllocs act = act :=
+    fun act => Call.cleanupTempArgsOnError_empty h choice request.tempAllocs hTemps act
+  have hDealloc' := Call.deallocateTempArgs_empty h choice request.tempAllocs hTemps
+  have hMat : ∀ args : Array (FnArg P),
+      Call.materializeAndDeinitArgs h choice args = pure (args, #[]) := by
+    intro args
+    simp [Call.materializeAndDeinitArgs, hDeinit]
   simp only [Call.initFnCallStep, dispatchStepPre]
   cases request.callee with
   | Other extra =>
-    cases request.callerFnAbi <;> simp only [actionPre_bind_fun, purePre, errorPre]
+    cases request.callerFnAbi <;>
+      simp only [hCleanup, hMat, array_append_empty, hDealloc', actionPre_bind_fun, pure_bind,
+        purePre, errorPre]
   | Instance callee =>
-    simp only [actionPre_bind_fun]
+    simp only [hCleanup, actionPre_bind_fun]
     congr 1
     funext kind
     cases kind with
     | Intrinsic definition =>
-      simp only [Call.require_eq, actionPre_ite, actionPre_bind_fun, purePre, errorPre]
+      simp only [Call.require_eq, actionPre_ite, actionPre_bind_fun, purePre, errorPre,
+        hCleanup, hMat, array_append_empty, hDealloc', pure_bind]
       cases request.withCallerLocation <;>
-        simp only [Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
+        simp only [Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+          actionPre_bind_fun, pure_bind]
       congr 1
       funext fallback
       cases fallback with
@@ -343,24 +372,36 @@ theorem actionPre_dispatchStep (h : Hooks) (choice : C) (request : Request)
         funext kind
         cases kind <;> simp only [actionPre_bind_fun, purePre, errorPre]
     | LlvmIntrinsic definition =>
-      simp only [actionPre_bind_fun, purePre]
+      simp only [actionPre_bind_fun, purePre, hCleanup, hMat, array_append_empty, hDealloc', pure_bind]
     | Virtual definition slot =>
       cases request.callerFnAbi <;>
-        simp only [Call.require_eq, actionPre_ite, actionPre_bind_fun, purePre, errorPre]
+        simp only [hCleanup, Call.require_eq, actionPre_ite, actionPre_bind_fun, purePre, errorPre]
       funext state
-      cases request.args.isEmpty <;>
-        simp only [Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
+      cases hEmpty : request.args.isEmpty <;>
+        simp only [Bool.not_true, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
+          actionPre_bind_fun, purePre, errorPre, hDeinit, pure_bind, Call.require_eq,
+          hEmpty, actionPre_ite]
+      cases hArg : request.args[0]? with
+      | none => simp only [hArg, actionPre_bind_fun, purePre, pure_bind]
+      | some arg =>
+        cases arg with
+        | Copy _ => simp only [hArg, actionPre_bind_fun, purePre, pure_bind]
+        | InPlace receiverPlace snap? =>
+          cases snap? <;> simp only [hArg, actionPre_bind_fun, purePre, pure_bind]
     | Item definition | Shim _ =>
       all_goals try (rename_i shim; cases shim)
       all_goals
-        cases request.callerFnAbi <;> simp only [actionPre_bind_fun, purePre, errorPre]
+        cases request.callerFnAbi <;>
+          simp only [hCleanup, actionPre_bind_fun, purePre, errorPre]
+        simp only [hCleanup, hDeinit, Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun,
+          pure_bind, purePre, array_append_empty, hDealloc']
         congr 1
         funext loaded
         cases loaded with
         | none => rfl
         | some loaded =>
           obtain ⟨body, concrete⟩ := loaded
-          simp only [untuplePre, actionPre_ite, actionPre_bind_fun, purePre,
+          simp only [untuplePre, actionPre_ite, ite_self, actionPre_bind_fun, purePre,
             CallWP.initStackFramePre_eq_wp, ← actionPre_eq_wp, Call.at?]
           split <;> try rfl
           cases request.args[request.args.size - 1]? <;>
@@ -369,12 +410,13 @@ theorem actionPre_dispatchStep (h : Hooks) (choice : C) (request : Request)
 /-- Open one iteration of the same budgeted precondition used by CallWP. -/
 theorem dispatchPre_succ (h : Hooks) (choice : C) (budget : Nat) (request : Request)
     (post : S → Prop) (onError : Errors) (before : S)
-    (scope : CallWP.RetagPullback h choice := CallWP.abstractRetagPullback h choice) :
+    (scope : CallWP.RetagPullback h choice := CallWP.abstractRetagPullback h choice)
+    (hDeinit : h.deinitMovedPlace = false) (hTemps : request.tempAllocs.isEmpty = true) :
     CallWP.dispatchPre h choice post onError (budget + 1) request before =
       dispatchStepPre h choice request (fun
         | none => post
         | some next => CallWP.dispatchPre h choice post onError budget next) onError scope before := by
-  exact congrFun (actionPre_dispatchStep h choice request _ onError scope) before
+  exact congrFun (actionPre_dispatchStep h choice request _ onError scope hDeinit hTemps) before
 
 end Dispatch
 
@@ -558,7 +600,7 @@ theorem canonicalReadPointerPre (config : Config) (limits : ExecutionMachine.Lim
     (choice : C) (operand : OpTy Provenance)
     (post : Pointer (Option Provenance) → State K U → Prop) (onError : MachineErrors) :
     actionPre ((ExecutionMachine.callHooks config limits).readPointer choice operand) post onError =
-      actionPre (PlaceMachine.readImmediate config.access operand) (fun value =>
+      actionPre (PlaceMachine.readImmediate (ExecutionMachine.withValidation config limits).access operand) (fun value =>
         exceptPre value.imm.toScalar ScalarOps.immediateError (fun scalar =>
           exceptPre (scalar.toPointer config.access.runtime.base) ScalarOps.scalarError post onError)
           onError) onError := by
@@ -677,16 +719,21 @@ theorem canonicalExtraPre (config : Config) (limits : ExecutionMachine.Limits)
 /-- Use the concrete retag scope when opening a canonical frame continuation. -/
 theorem canonicalDispatchPre_succ (config : Config) (limits : ExecutionMachine.Limits)
     (choice : C) (budget : Nat) (request : CallRequest Provenance Other Extern (FnAbi TyId))
-    (post : State K U → Prop) (onError : MachineErrors) (before : State K U) :
+    (post : State K U → Prop) (onError : MachineErrors) (before : State K U)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false)
+    (hTemps : request.tempAllocs.isEmpty = true) :
     let hooks := ExecutionMachine.callHooks config limits
     CallWP.dispatchPre hooks choice post onError (budget + 1) request before =
       dispatchStepPre hooks choice request (fun
         | none => post
         | some next => CallWP.dispatchPre hooks choice post onError budget next) onError
-        (CallWP.canonicalRetagPullback config limits choice) before :=
-  dispatchPre_succ (ExecutionMachine.callHooks config limits) choice budget request post onError before
-    (CallWP.canonicalRetagPullback config limits choice)
-
+        (CallWP.canonicalRetagPullback config limits choice) before := by
+  have hCallDeinit : (ExecutionMachine.callHooks config limits).deinitMovedPlace = false := by
+    simp [ExecutionMachine.callHooks, ExecutionCalls.make, ExecutionMachine.operandHooks,
+      ExecutionMachine.withValidation, ExecutionMachine.deinitEnabled, hDeinit, hAccess]
+  exact dispatchPre_succ (ExecutionMachine.callHooks config limits) choice budget request post onError before
+    (CallWP.canonicalRetagPullback config limits choice) hCallDeinit hTemps
 
 end Canonical
 
@@ -701,23 +748,25 @@ def evalFnCallArgumentPre {Extern FnABI ArgABI : Type}
   | .Move place => actionPre (h.evalPlace choice place true) (fun place =>
     if disjoint then actionPre (h.placeToOp choice place) (fun value =>
       match value.op with
-      | .indirect memory => post (.InPlace ⟨memory, value.layout⟩)
+      | .indirect memory => post (.InPlace ⟨memory, value.layout⟩ none)
       | .immediate _ => post (.Copy value)) onError
-    else actionPre (h.forceAllocation choice place) (fun memory => post (.InPlace memory)) onError)
+    else actionPre (h.forceAllocation choice place) (fun memory => post (.InPlace memory none)) onError)
     onError
 
 theorem actionPre_evalFnCallArgument {Extern FnABI ArgABI : Type}
     (h : CallHooks P S C E Other Extern FnABI ArgABI) (choice : C)
-    (operand : Operand) (disjoint : Bool) (post : FnArg P → S → Prop) (onError : Errors) :
+    (operand : Operand) (disjoint : Bool) (post : FnArg P → S → Prop) (onError : Errors)
+    (hDeinit : h.deinitMovedPlace = false) :
     actionPre (Call.evalFnCallArgument h choice operand disjoint) post onError =
       evalFnCallArgumentPre h choice operand disjoint post onError := by
   cases operand <;> simp only [Call.evalFnCallArgument, evalFnCallArgumentPre, actionPre_bind_fun, purePre]
   congr 1
   funext place
-  cases disjoint <;> simp only [Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun, purePre]
+  cases disjoint <;> simp only [Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun, purePre,
+    hDeinit, Bool.false_and, Call.snapshotInPlaceArg, Bool.not_false, pure_bind]
   congr 1
   funext value
-  cases value.op <;> rfl
+  cases value.op <;> simp [Call.snapshotInPlaceArg, hDeinit] <;> rfl
 
 section CalleeEvaluation
 
@@ -738,11 +787,11 @@ def evaluatedCalleePre (h : Hooks) (choice : C) (func : OpTy P) (args : Array (F
         | .FnPtr => actionPre (h.readPointer choice func) (fun pointer =>
             actionPre (h.getPtrFn choice pointer) (fun value =>
               actionPre (h.fnAbiOfFnPtr choice func.layout extra) (fun abi =>
-                post ⟨value, args, externAbi, some abi, false⟩) onError) onError) onError
+                post ⟨value, args, externAbi, some abi, false, #[]⟩) onError) onError) onError
         | .FnDef definition generics =>
           actionPre (h.resolve choice definition generics) (fun callee =>
             let finish (abi : Option FnABI) := actionPre (h.requiresCallerLocation callee)
-              (fun withLocation => post ⟨.Instance callee, args, externAbi, abi, withLocation⟩) onError
+              (fun withLocation => post ⟨.Instance callee, args, externAbi, abi, withLocation, #[]⟩) onError
             actionPre (h.instanceKind callee) (fun
               | .LlvmIntrinsic _ => finish none
               | .Intrinsic definition =>
@@ -758,7 +807,8 @@ def evaluatedCalleePre (h : Hooks) (choice : C) (func : OpTy P) (args : Array (F
 /-- Expose argument evaluation and normalized callee resolution separately.
 The argument loop records the actual state of a failed projected argument. -/
 theorem actionPre_evalCalleeAndArgs (h : Hooks) (choice : C) (func : Operand)
-    (args : Array SpannedOperand) (dest : Place) (post : Evaluated → S → Prop) (onError : Errors) :
+    (args : Array SpannedOperand) (dest : Place) (post : Evaluated → S → Prop) (onError : Errors)
+    (hDeinit : h.deinitMovedPlace = false) :
     actionPre (Call.evalCalleeAndArgs h choice func args dest) post onError =
       actionPre (h.evalOperand choice func) (fun operand =>
         actionPre (forIn [:args.size] #[] fun index evaluated => do
@@ -766,7 +816,11 @@ theorem actionPre_evalCalleeAndArgs (h : Hooks) (choice : C) (func : Operand)
           return .yield (evaluated.push (← Call.evalFnCallArgument h choice arg.operand
             (Call.moveDefinitelyDisjoint args dest))))
           (fun args => evaluatedCalleePre h choice operand args post onError) onError) onError := by
-  simp only [Call.evalCalleeAndArgs, evaluatedCalleePre, actionPre_bind_fun]
+  have hCleanup : ∀ {A : Type} (act : CallM S A),
+      Call.cleanupTempArgsOnError h choice #[] act = act :=
+    fun act => Call.cleanupTempArgsOnError_empty h choice #[] rfl act
+  simp only [Call.evalCalleeAndArgs, Call.finishEvalCallee, hDeinit, Bool.not_false, ↓reduceIte,
+    hCleanup, evaluatedCalleePre, actionPre_bind_fun]
   congr 1
   funext operand
   congr 1

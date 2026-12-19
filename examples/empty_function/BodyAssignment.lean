@@ -65,14 +65,22 @@ private theorem bound_copy_eq (s : Static) (layout : LocalLayout)
     (frames : Array BodyStep.F) (frame : BodyStep.F)
     (compatible : s.cfg.copy.compatible layout layout = .ok true)
     (padding : s.cfg.copy.hasPadding layout = .ok true)
-    (sized : layout.layout.isSized = true) :
+    (sized : layout.layout.isSized = true)
+    (boundPlace : (ExecutionMachine.projectionHooks (ExecutionMachine.withValidation s.cfg s.limits)).place =
+      s.cfg.projection.place) :
     (ExecutionMachine.rvalueHooks (ExecutionMachine.withValidation s.cfg s.limits) s.limits).copyOp ()
       ⟨.immediate .uninit,layout⟩ (BodyStep.destination frames frame layout) =
     copyRuntimePlace s.cfg.projection.place s.cfg.copy () ⟨.immediate .uninit,layout⟩
       (BodyStep.destination frames frame layout) false := by
   funext state
-  simp [ExecutionMachine.rvalueHooks, ExecutionMachine.withValidation,
-    ExecutionMachine.projectionHooks, TypedMachineBindings.bindValidation,
+  have boundPlace' : (ExecutionMachine.projectionHooks
+      (ExecutionMachine.withValidation (ExecutionMachine.withValidation s.cfg s.limits) s.limits)).place =
+      s.cfg.projection.place := by
+    rw [ExecutionMachine.projectionHooks_withValidation]
+    exact boundPlace
+  dsimp only [ExecutionMachine.rvalueHooks]
+  rw [boundPlace']
+  simp [ExecutionMachine.withValidation, TypedMachineBindings.bindValidation,
     copyRuntimePlace, copyRuntimePlaceNoValidate, BodyStep.destination,
     compatible, padding, sized, bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure]
 
@@ -162,7 +170,8 @@ private theorem bound_copy_eq (s : Static) (layout : LocalLayout)
       (ExecutionMachine.projectionHooks (ExecutionMachine.withValidation
         (ExecutionMachine.withValidation s.cfg s.limits) s.limits)) () frames frame machine
       s.abi.ret.layout metadata.unitSized
-    · exact source.projection
+    · rw [ExecutionMachine.projectionHooks_withValidation, source.bound_place s.limits]
+      exact source.projection
     · exact check
     · exact computed
   have literal : h.evalOperand () (.Constant metadata.literal)
@@ -170,10 +179,13 @@ private theorem bound_copy_eq (s : Static) (layout : LocalLayout)
       (BodyStep.current frames (BodyStep.withUnit frame .uninit (some s.abi.ret.layout)) machine) =
       .ok ⟨.immediate .uninit,s.abi.ret.layout⟩
         (BodyStep.current frames (BodyStep.withUnit frame .uninit (some s.abi.ret.layout)) machine) := by
-    change s.cfg.operands.constant ()
-      metadata.literal (some s.abi.ret.layout) _ = _
+    simp only [h, ExecutionMachine.rvalueHooks, ExecutionMachine.operandHooks, ExecutionMachine.withValidation,
+      ExecutionMachine.deinitEnabled, source.deinitMovedPlace, source.accessDeinitMovedPlace,
+      Bool.false_or, OperandMachine.evalOperand, Bool.false_eq_true, ↓reduceIte,
+      bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure]
     exact constant s metadata profile remaining capacity frames frame machine bodyIdentity function location
   have transfer := bound_copy_eq s s.abi.ret.layout frames frame compatible padding metadata.unitSized
+    (source.bound_place s.limits)
   change evalRvalueIntoPlace h () _ _ _ = _
   unfold evalRvalueIntoPlace
   simp only [bind, Bind.bind, EStateM.bind, destination]

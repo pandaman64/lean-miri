@@ -18,7 +18,7 @@ theorem ensure (s : WholeCall.Static) (p : WholeCall.Packet)
     (tape : ChoiceExecution.tapeAccess.get current.machine = ChoiceExecution.tapeAccess.get p.before.machine)
     (thread : current.machine.threads.activeThread = p.before.machine.threads.activeThread)
     (tracker : MachineHooks.BorrowState) (world : TreeRuntimeInput.World current.machine tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat+(resources.budget-1) < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value+(resources.budget-1) < 2^64)
     (noRace : current.machine.dataRace = none) (reserved : BorTag) (fence : RootReservedPost.Fence tracker.global reserved)
     (id : AllocId) (source : Allocation CtfeProvenance Unit) (selected : ChoiceAdmission.SelectedId p id)
     (absent : p.before.machine.memory.live[id]? = none)
@@ -60,7 +60,7 @@ theorem ensure (s : WholeCall.Static) (p : WholeCall.Packet)
   obtain ⟨_memory,_threads,_runtime,context,addressFacts,middleRace,afterTracker,middleWorld,tags,middleFence,middleFrame⟩ := post
   have sourceInput := RelocationInput.memory_source s p input id source selected absent noFunction noVaList descriptor
   have spare := RelocationOrdinaryConversion.spare s p resources id source sourceInput.physical descriptor
-  have tagOne : afterTracker.global.nextPointerTag.value.toNat+1 < 2^64 := by omega
+  have tagOne : afterTracker.global.nextPointerTag.value+1 < 2^64 := by omega
   have vacancy := (reuse_actual ".EmptyFunction.CanonicalLatentMemory.vacant") s p input id source selected absent noFunction noVaList descriptor
   have middleVacant : ((extras s).get middle.user).allocations.any (fun row => row.1 == id) = false := by
     change middle.user.payload.payload.user.runtime.extras.allocations.any (fun row => row.1 == id) = false

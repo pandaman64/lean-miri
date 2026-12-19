@@ -12,7 +12,7 @@ theorem successor (before : WholeCall.State) (after : ChoiceExecution.S)
     (remaining maximumSize maximumAlignment : Nat) (id : AllocId) (size : Size) (align : Align)
     (world : TreeRuntimeInput.World before.machine tracker)
     (numeric : InputDraft.GenerationResources generation remaining maximumSize maximumAlignment)
-    (one : 1 ≤ remaining) (tagRoom : tracker.global.nextPointerTag.value.toNat+remaining < 2^64)
+    (one : 1 ≤ remaining) (tagRoom : tracker.global.nextPointerTag.value+remaining < 2^64)
     (valid : align.pow2 ≤ 29) (sizeBound : size.bytes.toNat ≤ maximumSize)
     (alignBound : (RawGenerator.alignment align).toNat ≤ maximumAlignment)
     (memory : after.memory = before.machine.memory)
@@ -23,7 +23,7 @@ theorem successor (before : WholeCall.State) (after : ChoiceExecution.S)
       after.user.payload.payload.user.runtime = before.machine.user.payload.payload.user.runtime ∧
       RelocationContext.view after.user.payload = RelocationContext.view before.machine.user.payload) :
     ∃ nextTracker, TreeRuntimeInput.World after nextTracker ∧
-      nextTracker.global.nextPointerTag.value.toNat+(remaining-1) < 2^64 ∧
+      nextTracker.global.nextPointerTag.value+(remaining-1) < 2^64 ∧
       InputDraft.GenerationResources next (remaining-1) maximumSize maximumAlignment := by
   obtain ⟨global,tag,actual,enabled,_race,_runtime,_context⟩ := rootPost
   have tagPost := RootTagPost.root tracker.global id global tag actual

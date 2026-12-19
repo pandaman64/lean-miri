@@ -31,11 +31,11 @@ theorem unresolved (s : Static) (metadata : Metadata s) (profile : Profile s)
       .ok none (LocalUnit.current frames frame (allocatedMachine before tracker global))) :
     ProtectionOutcome.Outcome s place frames frame before := by
   have fields := CanonicalUnitRetag.fields s metadata profile
-  rcases ResourceFailures.tag_total tracker.global with ⟨maximum,failed⟩ |
+  rcases ResourceFailures.tag_total tracker.global with ⟨_maximum,failed⟩ |
       ⟨global,tagged,room,counter,roots,protectors,tracked⟩
-  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_maximum_failure s.cfg.retag s.limits.retag place
+  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_tag_failure s.cfg.retag s.limits.retag place
       (LocalUnit.current frames frame before) tracker (some (Size.ZERO,Align.ONE))
-      (fields.size place layout) enabled maximum
+      (fields.size place layout) enabled failed
     exact Or.inl ⟨.invalidProgram reason,_,actual,rfl⟩
   · let after := allocatedMachine before tracker global
     let state := LocalUnit.current frames frame before
@@ -83,11 +83,11 @@ theorem resolved_nondata (s : Static) (metadata : Metadata s) (profile : Profile
     (nondata : info.kind ≠ .liveData) :
     ProtectionOutcome.Outcome s place frames frame before := by
   have fields := CanonicalUnitRetag.fields s metadata profile
-  rcases ResourceFailures.tag_total tracker.global with ⟨maximum,failed⟩ |
+  rcases ResourceFailures.tag_total tracker.global with ⟨_maximum,failed⟩ |
       ⟨global,tagged,room,counter,roots,protectors,tracked⟩
-  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_maximum_failure s.cfg.retag s.limits.retag place
+  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_tag_failure s.cfg.retag s.limits.retag place
       (LocalUnit.current frames frame before) tracker (some (Size.ZERO,Align.ONE))
-      (fields.size place layout) enabled maximum
+      (fields.size place layout) enabled failed
     exact Or.inl ⟨.invalidProgram reason,_,actual,rfl⟩
   · let entered := allocatedMachine before tracker global
     let enteredTracker : MachineHooks.BorrowState := {tracker with global}
@@ -144,11 +144,11 @@ theorem resolved_info_error (s : Static) (metadata : Metadata s) (profile : Prof
     (error : AllocationLookupError) (classification : before.memory.getAllocInfo id = .error error) :
     ProtectionOutcome.Outcome s place frames frame before := by
   have fields := CanonicalUnitRetag.fields s metadata profile
-  rcases ResourceFailures.tag_total tracker.global with ⟨maximum,failed⟩ |
+  rcases ResourceFailures.tag_total tracker.global with ⟨_maximum,failed⟩ |
       ⟨global,tagged,room,counter,roots,protectors,tracked⟩
-  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_maximum_failure s.cfg.retag s.limits.retag place
+  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_tag_failure s.cfg.retag s.limits.retag place
       (LocalUnit.current frames frame before) tracker (some (Size.ZERO,Align.ONE))
-      (fields.size place layout) enabled maximum
+      (fields.size place layout) enabled failed
     exact Or.inl ⟨.invalidProgram reason,_,actual,rfl⟩
   · let entered := allocatedMachine before tracker global
     let enteredTracker : MachineHooks.BorrowState := {tracker with global}

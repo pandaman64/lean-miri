@@ -1,4 +1,5 @@
 import Miri.Memory.MemoryState
+import Miri.TreeBorrows.GlobalState
 
 open Miri.ABI Miri.Memory
 
@@ -54,12 +55,12 @@ def main : IO Unit := do
   let second ← match secondResult with
     | .ok id => pure id
     | .error error => throw (IO.userError (toString error))
-  check (first.value == UInt64.ofNat 1 && second.value == UInt64.ofNat 2)
+  check (first.value == 1 && second.value == 2)
     "the rustc AllocId supply must start at one and increment"
   check (secondState.issuedIds == #[first, second]) "reserved IDs must be retained"
-  IO.println s!"ids first={first.value.toNat} second={second.value.toNat}"
+  IO.println s!"ids first={first.value} second={second.value}"
 
-  let maxValue := UInt64.ofNat ((2 ^ 64) - 1)
+  let maxValue := (2 ^ 64) - 1
   let maxState := { empty with nextAllocId := maxValue }
   let (afterMax, maxResult) := maxState.reserveAllocId
   let maxId ← match maxResult with
@@ -67,11 +68,11 @@ def main : IO Unit := do
     | .error error => throw (IO.userError s!"u64::MAX should be a valid nonzero AllocId: {error}")
   check (maxId.value == maxValue && afterMax.nextAllocId == 0)
     "reserving u64::MAX must wrap the atomic supply to zero"
-  IO.println s!"max id={maxId.value.toNat} next={afterMax.nextAllocId.toNat}"
+  IO.println s!"max id={maxId.value} next={afterMax.nextAllocId}"
   let (afterZero, zeroResult) := afterMax.reserveAllocId
   check (zeroResult == .error .exhausted && afterZero.idSupplyExhausted)
     "the source's NonZero unwrap at zero must be explicit and terminal"
-  IO.println s!"zero panic={isError zeroResult} next={afterZero.nextAllocId.toNat}"
+  IO.println s!"zero panic={isError zeroResult} next={afterZero.nextAllocId}"
 
   let collisionState := { firstState with nextAllocId := first.value }
   let (afterCollision, collisionResult) := collisionState.reserveAllocId
@@ -79,6 +80,36 @@ def main : IO Unit := do
     "a wrapped/corrupt ID supply must not issue a colliding runtime ID"
   check (afterCollision.nextAllocId == first.value + 1)
     "failed collision detection must retain fetch_add's state advance"
+
+  -- Opt-in `.unbounded` mode advances past 2^64 without wrapping or exhausting.
+  let unboundedState : MemoryState Provenance Unit Unit :=
+    { empty with idSupplyMode := .unbounded, nextAllocId := maxValue }
+  let (afterUnboundedMax, unboundedMaxRes) := unboundedState.reserveAllocId
+  let unboundedMaxId ← match unboundedMaxRes with
+    | .ok id => pure id
+    | .error error => throw (IO.userError s!"unbounded reserve at u64::MAX failed: {error}")
+  check (unboundedMaxId.value == maxValue && afterUnboundedMax.nextAllocId == 2 ^ 64)
+    "unbounded mode must advance past u64::MAX without wrapping"
+  let (afterUnboundedNext, unboundedNextRes) := afterUnboundedMax.reserveAllocId
+  let unboundedNextId ← match unboundedNextRes with
+    | .ok id => pure id
+    | .error error => throw (IO.userError s!"unbounded reserve past 2^64 failed: {error}")
+  check (unboundedNextId.value == 2 ^ 64 && afterUnboundedNext.nextAllocId == 2 ^ 64 + 1 &&
+      !afterUnboundedNext.idSupplyExhausted)
+    "unbounded mode must issue IDs >= 2^64 without exhausting"
+
+  -- BorTag `.u64` vs `.unbounded` mode parity.
+  let maxTag : BorTag := ⟨maxValue, by decide⟩
+  check (({ Miri.TreeBorrows.GlobalState.new with nextPointerTag := maxTag } : Miri.TreeBorrows.GlobalState).newPointerTag ==
+      .error (.pointerTagOverflow maxTag))
+    "default .u64 BorTag mode must preserve pointerTagOverflow at u64::MAX"
+  let unboundedGlobal : Miri.TreeBorrows.GlobalState :=
+    { Miri.TreeBorrows.GlobalState.new with tagSupplyMode := .unbounded, nextPointerTag := maxTag }
+  match unboundedGlobal.newPointerTag with
+  | .ok (nextGlobal, issuedTag) =>
+    check (issuedTag == maxTag && nextGlobal.nextPointerTag.value == 2 ^ 64)
+      "unbounded BorTag mode must advance past u64::MAX"
+  | .error error => throw (IO.userError s!"unbounded BorTag failed: {repr error}")
 
   let importResult := MemoryLifecycle.registerImportedGlobal empty () 73
       .memory (Size.ofBytes 12) Align.ONE
@@ -88,7 +119,7 @@ def main : IO Unit := do
   let importedMemory := importResult.memory
   check (importedMemory.runtimeIdForExport? 73 == some importedId)
     "export graph IDs must map explicitly to runtime AllocIds"
-  check (importedId.value == UInt64.ofNat 1 && importedMemory.issuedIds == #[importedId])
+  check (importedId.value == 1 && importedMemory.issuedIds == #[importedId])
     "imported globals must consume the same runtime ID supply"
   let globalPointer := Pointer.new (.concrete importedId BorTag.one) Size.ZERO
   let globalFree := MemoryLifecycle.deallocatePtr importedMemory #[]
@@ -105,7 +136,7 @@ def main : IO Unit := do
   let localId ← match localPointer.provenance with
     | .concrete id _ => pure id
     | .wildcard => throw (IO.userError "local allocation unexpectedly returned wildcard provenance")
-  check (localId.value == UInt64.ofNat 2 &&
+  check (localId.value == 2 &&
       (localResult.memory.findGlobal? importedId).isSome)
     "a local allocation must not collide with an imported global"
   check (localResult.memory.runtimeIdForExport? 73 == some importedId)

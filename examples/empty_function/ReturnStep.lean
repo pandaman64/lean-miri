@@ -73,14 +73,17 @@ def control (s : Static) : ControlHooks Provenance LocalLayout MachineHooks.Fram
 private theorem bound_copy (s : Static) (layout : LocalLayout) (place : MPlaceTy Provenance)
     (equal : place.layout = layout)
     (compatible : s.cfg.copy.compatible layout layout = .ok true)
-    (padding : s.cfg.copy.hasPadding layout = .ok true) (sized : layout.layout.isSized = true) :
+    (padding : s.cfg.copy.hasPadding layout = .ok true) (sized : layout.layout.isSized = true)
+    (boundPlace : (ExecutionMachine.projectionHooks (ExecutionMachine.withValidation s.cfg s.limits)).place =
+      s.cfg.projection.place) :
     copyRuntimePlace (ExecutionMachine.projectionHooks (ExecutionMachine.withValidation s.cfg s.limits)).place
       (ExecutionMachine.withValidation s.cfg s.limits).copy () ⟨.immediate .uninit,layout⟩
       ⟨.memory place.mplace,place.layout⟩ true =
     copyRuntimePlace s.cfg.projection.place s.cfg.copy () ⟨.immediate .uninit,layout⟩
       ⟨.memory place.mplace,place.layout⟩ true := by
   funext state
-  simp [ExecutionMachine.withValidation,ExecutionMachine.projectionHooks,TypedMachineBindings.bindValidation,
+  rw [boundPlace]
+  simp [ExecutionMachine.withValidation,TypedMachineBindings.bindValidation,
     copyRuntimePlace,copyRuntimePlaceNoValidate,equal,compatible,padding,sized,
     bind,Bind.bind,EStateM.bind,pure,Pure.pure,EStateM.pure]
 
@@ -105,7 +108,7 @@ private theorem bound_copy (s : Static) (layout : LocalLayout) (place : MPlaceTy
   have padding : s.cfg.copy.hasPadding s.abi.ret.layout = .ok true := by
     rw [fields.padding]
     simp [CompilerCopy.hasPadding,metadata.unitBackend,pure,Except.pure]
-  have eq := bound_copy s s.abi.ret.layout place layout compatible padding metadata.unitSized
+  have eq := bound_copy s s.abi.ret.layout place layout compatible padding metadata.unitSized (fields.bound_place s.limits)
   have safe := ReturnMemory.copy s metadata profile remaining capacity positive state place layout noMeta aligned noGhost shallow
   change MachineHooks.run (copyRuntimePlace _ _ () _ _ true) state = _
   simp only [RuntimeStackPlace.toRuntimePlace]

@@ -26,15 +26,15 @@ structure TreeFormed (tree : BorrowTree) (nextTag : BorTag) where
   nodeTags : ∀ index node, tree.nodes.get index = some node →
     tree.tagMapping.get node.tag = some index
   uniqueTags : (tree.tagMapping.mapping.toList.map Prod.fst).Nodup
-  tagsBelow : ∀ row ∈ tree.tagMapping.mapping, row.1.value.toNat < nextTag.value.toNat
+  tagsBelow : ∀ row ∈ tree.tagMapping.mapping, row.1.value < nextTag.value
 
 /-- Current bookkeeping high-water facts. Numeric counter headroom is a
 separate resource requirement. No empty protector/root cache is required. -/
 structure GlobalFormed (global : GlobalState) : Prop where
   protectedBelow : ∀ row ∈ global.protectedTags.entries,
-    row.1.value.toNat < global.nextPointerTag.value.toNat
+    row.1.value < global.nextPointerTag.value
   rootsBelow : ∀ row ∈ global.rootPointerTags,
-    row.2.value.toNat < global.nextPointerTag.value.toNat
+    row.2.value < global.nextPointerTag.value
 
 /-- Runtime facts cover arbitrary live allocations; no particular tree shape,
 exposure profile, free-pool choice or contents are imposed. -/

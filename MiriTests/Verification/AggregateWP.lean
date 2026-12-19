@@ -35,10 +35,13 @@ theorem zero_repeat_failure (config : Config) (limits : ExecutionMachine.Limits)
     (allocatedSized : allocated.layout.layout.isSized = true)
     (shape : allocated.layout.layout.fields = .Array stride 0)
     (accessFailed : (ExecutionMachine.aggregateHooks config limits).getPlaceAllocMut choice allocated
-      forced = .error error failed) :
+      forced = .error error failed)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     evalPre (ExecutionMachine.rvalueHooks config limits) choice (.Repeat operand count) place
       post onError before = onError error failed := by
-  simp only [miri_rvalue, actionPre_ok destinationOk, actionPre_ok operandOk, sized,
+  simp only [miri_rvalue, Miri.Verification.AggregateWP.canonical_writeRepeat _ _ _ _ _ hDeinit hAccess,
+    actionPre_ok destinationOk, actionPre_ok operandOk, sized,
     Bool.not_true, Bool.false_eq_true, ↓reduceIte, actionPre_ok allocationOk,
     allocatedSized, shape, beq_self_eq_true, actionPre_error accessFailed]
 
@@ -82,7 +85,8 @@ theorem raw_pointer_uninitialized_data (config : Config) (limits : ExecutionMach
     (operandOk : (ExecutionMachine.aggregateHooks config limits).evalOperand choice data none
       before = .ok source evaluated)
     (readOk : PlaceMachine.readImmediate config.access source evaluated =
-      .ok ⟨.uninit, source.layout⟩ readState) :
+      .ok ⟨.uninit, source.layout⟩ readState)
+    (hDeinit : config.deinitMovedPlace = false) :
     actionPre ((ExecutionMachine.rvalueHooks config limits).writeAggregate choice
       (.RawPtr pointee mutability) #[data, metadata] dest) post onError before =
       onError (.invalidProgram "uninitialized immediate reached scalar operator") readState := by
@@ -90,7 +94,8 @@ theorem raw_pointer_uninitialized_data (config : Config) (limits : ExecutionMach
     show (#[data, metadata] : Array Miri.MIR.Operand)[0]? = some data from rfl,
     show (#[data, metadata] : Array Miri.MIR.Operand)[1]? = some metadata from rfl,
     show ((2 : Nat) != 2) = false from rfl, Bool.false_eq_true, ↓reduceIte,
-    actionPre_ok operandOk, actionPre_ok readOk] <;> rfl
+    actionPre_ok operandOk, ExecutionMachine.withValidation_access config limits hDeinit,
+    actionPre_ok readOk] <;> rfl
 
 /-- When the source aliases the first destination element, the continue
 condition takes its bytes from that element in the post-copy state. -/
@@ -112,7 +117,9 @@ theorem aliased_repeat (config : Config) (limits : ExecutionMachine.Limits)
       .ok ⟨.memory memory, layout⟩ projected)
     (copyOk : (ExecutionMachine.aggregateHooks config limits).copyOp choice
       ⟨.indirect memory, layout⟩ ⟨.memory memory, layout⟩ projected = .ok () copied)
-    (offsetOk : aggregateWrappingOffset config.arithmetic memory.ptr layout.layout.size = .ok rest) :
+    (offsetOk : aggregateWrappingOffset config.arithmetic memory.ptr layout.layout.size = .ok rest)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     actionPre ((ExecutionMachine.rvalueHooks config limits).writeRepeat choice operand dest)
       post onError before =
       actionPre (GlobalMemoryCopyMachine.genericCopy config.access config.addresses config.arithmetic
@@ -122,7 +129,8 @@ theorem aliased_repeat (config : Config) (limits : ExecutionMachine.Limits)
   have offset : (ExecutionMachine.aggregateHooks config limits).wrappingOffset memory.ptr
       ((ExecutionMachine.aggregateHooks config limits).placeLayout ⟨.memory memory, layout⟩).layout.size =
         .ok rest := offsetOk
-  simp only [miri_rvalue, actionPre_ok operandOk, sized, Bool.not_true, Bool.false_eq_true,
+  simp only [miri_rvalue, Miri.Verification.AggregateWP.canonical_writeRepeat _ _ _ _ _ hDeinit hAccess,
+    actionPre_ok operandOk, sized, Bool.not_true, Bool.false_eq_true,
     ↓reduceIte, actionPre_ok allocationOk, actionPre_ok lengthOk, positive, actionPre_ok indexOk,
     actionPre_ok copyOk, pointer, offset]
   rfl

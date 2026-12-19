@@ -37,12 +37,13 @@ theorem reserve (p : Packet) (representation : InputDraft.AllocatorRepresentatio
     ∃ after, p.before.machine.memory.reserveAllocId =
       (after,.ok ⟨p.before.machine.memory.nextAllocId,margins.nonzero⟩) :=
   MemoryState.reserve_of_highWater _ margins.available margins.nonzero
+    (fun _ => by have bound := margins.room; change _ < 2^64; omega)
     margins.sourceAvailable margins.sourceNonzero representation.issued
     representation.live representation.global representation.dead
 
 theorem fresh_base (before : State) (nonzero : before.machine.memory.nextAllocId ≠ 0)
     (highWater : ∀ row ∈ before.machine.user.addresses.baseAddr,
-      row.allocId.value.toNat < before.machine.memory.nextAllocId.toNat) :
+      row.allocId.value < before.machine.memory.nextAllocId) :
     before.machine.user.addresses.baseAddr.find?
       (fun row => row.allocId == (⟨before.machine.memory.nextAllocId,nonzero⟩ : AllocId)) = none := by
   apply Array.find?_eq_none.mpr

@@ -28,13 +28,13 @@ theorem allocated (machine : ProtectionOutcome.Machine) (tracker : MachineHooks.
   · intro row member
     rw [protectors] at member
     have bound := world.globals.protectedBelow row member
-    change row.1.value.toNat < global.nextPointerTag.value.toNat
+    change row.1.value < global.nextPointerTag.value
     rw [next]
     omega
   · intro row member
     rw [roots] at member
     have bound := world.globals.rootsBelow row member
-    change row.2.value.toNat < global.nextPointerTag.value.toNat
+    change row.2.value < global.nextPointerTag.value
     rw [next]
     omega
   · intro id entry member
@@ -44,7 +44,7 @@ theorem allocated (machine : ProtectionOutcome.Machine) (tracker : MachineHooks.
 
 theorem registered (machine : ProtectionOutcome.Machine) (tracker : MachineHooks.BorrowState)
     (world : TreeRuntimeInput.World machine tracker) (tag : BorTag)
-    (below : tag.value.toNat < tracker.global.nextPointerTag.value.toNat) :
+    (below : tag.value < tracker.global.nextPointerTag.value) :
     TreeRuntimeInput.World (registeredMachine machine tracker tag) (registeredTracker tracker tag) := by
   refine ⟨rfl,⟨?_,world.globals.rootsBelow⟩,world.liveTrees⟩
   intro row member

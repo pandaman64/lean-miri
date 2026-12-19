@@ -80,41 +80,44 @@ private theorem count_remove (xs : List AllocId) (unique : xs.Nodup)
   apply List.countP_pos_iff.mpr
   exact ⟨id,(mem_distinct id ids).mpr member,by simp [missing]⟩
 
+theorem tag_next_of_room (mode : IdSupplyMode) (tag : BorTag)
+    (room : tag.value < 18446744073709551615) :
+    BorTag.next mode tag = some (BorTag.succUnbounded tag) := by
+  cases mode <;> simp [BorTag.next, BorTag.succ, BorTag.ofNat, room,
+    BorTag.succUnbounded]
+
+theorem tag_next_eq_of_success (mode : IdSupplyMode) (tag next : BorTag)
+    (actual : BorTag.next mode tag = some next) :
+    next = BorTag.succUnbounded tag := by
+  cases mode with
+  | unbounded => exact (Option.some.inj actual).symm
+  | u64 =>
+    by_cases room : tag.value < 18446744073709551615
+    · rw [tag_next_of_room .u64 tag room] at actual
+      exact (Option.some.inj actual).symm
+    · simp [BorTag.next, BorTag.succ, room] at actual
+
 private theorem new_tag (global : GlobalState)
-    (room : global.nextPointerTag.value.toNat + 1 < 2^64) :
+    (room : global.nextPointerTag.value + 1 < 2^64) :
     ∃ after, global.newPointerTag = .ok (after,global.nextPointerTag) ∧
-      after.nextPointerTag.value.toNat = global.nextPointerTag.value.toNat + 1 ∧
+      after.nextPointerTag.value = global.nextPointerTag.value + 1 ∧
       after.rootPointerTags = global.rootPointerTags ∧
       after.protectedTags = global.protectedTags ∧
       after.trackedPointerTags = global.trackedPointerTags := by
-  have notMax : global.nextPointerTag.value ≠ 18446744073709551615 := by
-    intro maximum
-    rw [maximum] at room
-    contradiction
-  have nonzero : global.nextPointerTag.value + 1 ≠ 0 := by
-    intro zero
-    have actual : (global.nextPointerTag.value+1).toNat = global.nextPointerTag.value.toNat+1 := by
-      rw [UInt64.toNat_add]
-      change (global.nextPointerTag.value.toNat+1) % 2^64 = _
-      exact Nat.mod_eq_of_lt room
-    rw [zero] at actual
-    change 0 = _ at actual
+  let successor := BorTag.succUnbounded global.nextPointerTag
+  have bound : global.nextPointerTag.value < 18446744073709551615 := by
+    change global.nextPointerTag.value < 18446744073709551615
     omega
-  let successor : BorTag := ⟨global.nextPointerTag.value+1,nonzero⟩
-  refine ⟨{global with nextPointerTag := successor},?_,?_,rfl,rfl,rfl⟩
-  · simp [GlobalState.newPointerTag,BorTag.succ,notMax,BorTag.ofUInt64,nonzero,successor]
-  · change (global.nextPointerTag.value+1).toNat = _
-    rw [UInt64.toNat_add]
-    change (global.nextPointerTag.value.toNat+1) % 2^64 = _
-    exact Nat.mod_eq_of_lt room
+  refine ⟨{global with nextPointerTag := successor}, ?_, rfl, rfl, rfl, rfl⟩
+  simp [GlobalState.newPointerTag, tag_next_of_room _ _ bound, successor]
 
 /-- Reserving the entry retag consumes exactly one tag and does not change the
 root demand. Whole-local immediates do not take this operation. -/
  theorem child (global : GlobalState) (ids : List AllocId)
-    (room : global.nextPointerTag.value.toNat + 1 + rootNeed global ids < 2^64) :
+    (room : global.nextPointerTag.value + 1 + rootNeed global ids < 2^64) :
     ∃ after, global.newPointerTag = .ok (after,global.nextPointerTag) ∧
-      after.nextPointerTag.value.toNat + rootNeed after ids =
-        global.nextPointerTag.value.toNat + 1 + rootNeed global ids ∧
+      after.nextPointerTag.value + rootNeed after ids =
+        global.nextPointerTag.value + 1 + rootNeed global ids ∧
       after.rootPointerTags = global.rootPointerTags ∧
       after.protectedTags = global.protectedTags ∧
       after.trackedPointerTags = global.trackedPointerTags := by
@@ -129,12 +132,12 @@ root demand. Whole-local immediates do not take this operation. -/
 requests cost zero, and repeated requests therefore do not reserve extra tags. -/
  theorem root (global : GlobalState) (ids : List AllocId) (id : AllocId)
     (member : id ∈ ids)
-    (room : global.nextPointerTag.value.toNat + rootNeed global ids < 2^64) :
+    (room : global.nextPointerTag.value + rootNeed global ids < 2^64) :
     ∃ after tag, global.rootPointerTag id = .ok (after,tag) ∧
       after.rootTag? id = some tag ∧
-      after.nextPointerTag.value.toNat + rootNeed after ids =
-        global.nextPointerTag.value.toNat + rootNeed global ids ∧
-      after.nextPointerTag.value.toNat = global.nextPointerTag.value.toNat +
+      after.nextPointerTag.value + rootNeed after ids =
+        global.nextPointerTag.value + rootNeed global ids ∧
+      after.nextPointerTag.value = global.nextPointerTag.value +
         (if global.rootTag? id = none then 1 else 0) ∧
       rootNeed global ids = (if global.rootTag? id = none then 1 else 0) + rootNeed after ids ∧
       after.protectedTags = global.protectedTags ∧
@@ -165,7 +168,7 @@ requests cost zero, and repeated requests therefore do not reserve extra tags. -
     have lookup : after.rootTag? id = some global.nextPointerTag := by
       simp [after,GlobalState.rootTag?,cache,Array.find?_push,missing]
     refine ⟨after,global.nextPointerTag,actual,lookup,?_,?_,?_,protectors,tracked⟩
-    · change next.nextPointerTag.value.toNat + rootNeed after ids = _
+    · change next.nextPointerTag.value + rootNeed after ids = _
       omega
     · simpa only [after,cached,↓reduceIte] using counter
     · simpa only [cached,↓reduceIte] using count
@@ -187,10 +190,10 @@ changing their outstanding root reserve. -/
 its byte length. Cache freshness itself follows from allocation-ID freshness. -/
  theorem singleton_missing (global : GlobalState) (id : AllocId)
     (missing : global.rootTag? id = none)
-    (room : global.nextPointerTag.value.toNat + 1 < 2^64) :
+    (room : global.nextPointerTag.value + 1 < 2^64) :
     ∃ after tag, global.rootPointerTag id = .ok (after,tag) ∧
       after.rootTag? id = some tag ∧
-      after.nextPointerTag.value.toNat = global.nextPointerTag.value.toNat + 1 := by
+      after.nextPointerTag.value = global.nextPointerTag.value + 1 := by
   obtain ⟨after,tag,actual,lookup,_,cost,_⟩ := root global [id] id (by simp)
     (by simpa [missing] using room)
   exact ⟨after,tag,actual,lookup,by simpa only [missing,↓reduceIte] using cost⟩

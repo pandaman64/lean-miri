@@ -306,13 +306,15 @@ private theorem actionPre_operandProjections (h : OperandMachine.Hooks K U C) (c
     exact ih next
 
 @[miri_initial_wp] theorem actionPre_evalPlaceToOp (h : OperandMachine.Hooks K U C) (choice : C)
-    (place : MIR.Place) (known : Option LocalLayout) (post : Op → State → Prop) (onError : Errors) :
+    (place : MIR.Place) (known : Option LocalLayout) (post : Op → State → Prop) (onError : Errors)
+    (hDeinit : h.deinitMovedPlace = false) :
     actionPre (OperandMachine.evalPlaceToOp h choice place known) post onError =
       localOperandPre h choice place.localId (if place.projection.isEmpty then known else none)
         (operandProjectionsPre h choice (fun result =>
           actionPre (h.checkPlaceType choice place result) (fun _ => post result) onError)
           onError place.projection.toList) onError := by
-  simp only [OperandMachine.evalPlaceToOp, ← Array.forIn_toList, actionPre_bind_fun, actionPre_localToOp]
+  simp only [OperandMachine.evalPlaceToOp, hDeinit, Bool.false_eq_true, ↓reduceIte,
+    ← Array.forIn_toList, actionPre_bind_fun, actionPre_localToOp]
   congr 1
   funext base
   change actionPre (forIn place.projection.toList base
@@ -327,29 +329,30 @@ private theorem actionPre_operandProjections (h : OperandMachine.Hooks K U C) (c
 
 @[miri_initial_wp high] theorem actionPre_evalPlaceToOpLocal (h : OperandMachine.Hooks K U C)
     (choice : C) (id : MIR.LocalId) (known : Option LocalLayout) (post : Op → State → Prop)
-    (onError : Errors) :
+    (onError : Errors) (hDeinit : h.deinitMovedPlace = false) :
     actionPre (OperandMachine.evalPlaceToOp h choice ⟨id, #[]⟩ known) post onError =
       localOperandPre h choice id known (fun result =>
         actionPre (h.checkPlaceType choice ⟨id, #[]⟩ result) (fun _ => post result) onError) onError := by
-  rw [actionPre_evalPlaceToOp]
+  rw [actionPre_evalPlaceToOp _ _ _ _ _ _ hDeinit]
   rfl
 
 /-- A singleton dereference resolves the pointer local with its own layout.
 The destination's suggested layout applies only to an unprojected operand. -/
 @[miri_initial_wp high] theorem actionPre_evalPlaceToOpDeref (h : OperandMachine.Hooks K U C)
     (choice : C) (id : MIR.LocalId) (known : Option LocalLayout) (post : Op → State → Prop)
-    (onError : Errors) :
+    (onError : Errors) (hDeinit : h.deinitMovedPlace = false) :
     actionPre (OperandMachine.evalPlaceToOp h choice ⟨id, #[.Deref]⟩ known) post onError =
       localOperandPre h choice id none (fun base =>
         actionPre (h.dereference choice base) (fun memory =>
           let result : Op := ⟨.indirect memory.mplace, memory.layout⟩
           actionPre (h.checkPlaceType choice ⟨id, #[.Deref]⟩ result)
             (fun _ => post result) onError) onError) onError := by
-  rw [actionPre_evalPlaceToOp]
+  rw [actionPre_evalPlaceToOp _ _ _ _ _ _ hDeinit]
   rfl
 
 @[miri_initial_wp] theorem actionPre_evalOperand (h : OperandMachine.Hooks K U C) (choice : C)
-    (operand : MIR.Operand) (known : Option LocalLayout) (post : Op → State → Prop) (onError : Errors) :
+    (operand : MIR.Operand) (known : Option LocalLayout) (post : Op → State → Prop) (onError : Errors)
+    (hDeinit : h.deinitMovedPlace = false) :
     actionPre (OperandMachine.evalOperand h choice operand known) post onError =
       match operand with
       | .Copy place | .Move place => actionPre (OperandMachine.evalPlaceToOp h choice place known) post onError
@@ -357,7 +360,8 @@ The destination's suggested layout applies only to an unprojected operand. -/
       | .RuntimeChecks checks => actionPre (h.runtimeChecks choice checks) (fun value =>
         actionPre (h.boolLayout choice) (fun layout =>
           post ⟨.immediate (.scalar (.fromBool value)), layout⟩) onError) onError := by
-  cases operand <;> simp only [OperandMachine.evalOperand, actionPre_bind_fun, purePre]
+  cases operand <;> simp only [OperandMachine.evalOperand, hDeinit, Bool.not_false, Bool.false_eq_true,
+    ↓reduceIte, pure_bind, actionPre_bind_fun, purePre]
 
 /-- Bare destination places use the same ordered projections as place mentions.
 A sole dereference can bypass the final type check on the source's explicit
@@ -652,7 +656,13 @@ local notation "MPlace" => MPlaceTy Provenance
     (onError : StepError → DState → Prop) :
     actionPre (ValidityMachine.readImmediate access source) post onError =
       fun state => actionPre (PlaceMachine.readImmediate
-        {access with ghostMode := state.machine.user.payload.ghost} source) post onError state := rfl
+        {access with ghostMode := state.machine.user.payload.ghost} source) post onError state := by
+  funext state
+  simp only [ValidityMachine.readImmediate, ValidityMachine.scopedAccess,
+    ValidityMachine.validationInProgress, bind, Bind.bind, EStateM.bind, pure, Pure.pure,
+    EStateM.pure, get, getThe, MonadStateOf.get, EStateM.get]
+  unfold RvalueWP.actionPre
+  rfl
 
 @[miri_initial_wp] theorem actionPre_scalarMayBeNull (value : Scalar Provenance)
     (post : Bool → DState → Prop) (onError : StepError → DState → Prop) :

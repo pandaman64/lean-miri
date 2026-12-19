@@ -27,7 +27,7 @@ def hooks (p : Prepared) (image : AllocationImage.Imported)
     lift (CompilerVTableRuntime.globalVTable p.calls.symbols image (← get).machine.memory id)}
 
 private abbrev VTableKeyIndex := Std.HashMap (Nat × PredicateList × Nat) (Array Nat)
-private abbrev AllocIdIndex := Std.HashMap UInt64 Bool
+private abbrev AllocIdIndex := Std.HashMap Nat Bool
 
 private def addVTableKey (index : VTableKeyIndex) (ty : Nat) (dynamicType : PredicateList) (salt position : Nat) : VTableKeyIndex :=
   let key := (ty,dynamicType,salt)

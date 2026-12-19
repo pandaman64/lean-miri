@@ -82,6 +82,9 @@ fn export_failure<T>(context: &str, details: impl std::fmt::Display) -> Result<T
 }
 
 const EXPECTED_RUSTC_COMMIT: &str = "8eb778d04094d3af4b26580cab327e0413eb1e02";
+/// The only guest target the Lean interpreter implements today. rustc defaults
+/// to the host triple, so non-x86_64 hosts must still select this target.
+const DEFAULT_GUEST_TARGET: &str = "x86_64-unknown-linux-gnu";
 const MIRI_COMMIT: &str = "93c45edea8b148a6b6f05ec9384449a04217143f";
 const ROOT_SCHEMA_VERSION: u64 = 16;
 
@@ -484,24 +487,6 @@ fn rustc_version_line_from(rustc: &OsStr) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-fn rustc_host_from(rustc: &OsStr) -> Result<String, String> {
-    let output = Command::new(rustc)
-        .arg("--version")
-        .arg("--verbose")
-        .output()
-        .map_err(|error| format!("cannot read pinned rustc host: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "pinned rustc --version --verbose failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .find_map(|line| line.strip_prefix("host: ").map(str::to_owned))
-        .ok_or_else(|| "pinned rustc version did not contain a host triple".into())
-}
-
 /// The extern rustc_private crates are linked to hashed shared libraries.
 /// Verify that the libraries actually mapped into this process are beneath
 /// the sysroot whose rustc build.rs checked against the pin.
@@ -565,7 +550,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options, String>
             );
         } else if arg == "--help" || arg == "-h" {
             println!(
-                "Usage:\n  lean-miri-mir-exporter --output FILE [--oracle-output FILE] [--root DEF-PATH]... [--] RUSTC-ARG...\n  lean-miri-mir-exporter --cargo [--root DEF-PATH]... CARGO-ARGS...\n\nDirect mode exports typed MIR and stops after analysis. --root selects exact local def-paths. Concrete roots emit their reachable structural closure; generic roots emit declarations only. Without --root the executable entry is selected; libraries require explicit roots. Cargo mode exports selected primary targets and builds dependencies with MIR. Put exporter --root options before the Cargo subcommand. Set LEAN_MIRI_PREPARED_ALLOC_ID_WORLD=1 to opt into a post-export raw allocation-world snapshot. Both require the pinned rustc revision."
+                "Usage:\n  lean-miri-mir-exporter --output FILE [--oracle-output FILE] [--root DEF-PATH]... [--] RUSTC-ARG...\n  lean-miri-mir-exporter --cargo [--root DEF-PATH]... CARGO-ARGS...\n\nDirect mode exports typed MIR and stops after analysis. --root selects exact local def-paths. Concrete roots emit their reachable structural closure; generic roots emit declarations only. Without --root the executable entry is selected; libraries require explicit roots. Cargo mode exports selected primary targets with MIR and defaults to `cargo check` if no Cargo arguments are provided. Put exporter --root options before the Cargo subcommand. Set LEAN_MIRI_PREPARED_ALLOC_ID_WORLD=1 to opt into a post-export raw allocation-world snapshot. Both require the pinned rustc revision."
             );
             std::process::exit(0);
         } else if arg == "--" {
@@ -1906,6 +1891,11 @@ fn validate_rustc_pin(rustc: &OsStr) -> Result<String, String> {
 fn run_direct(args: Vec<String>) -> Result<(), String> {
     let mut options = parse_args(args)?;
     append_miri_target_flags(&mut options.rustc_args)?;
+    if !has_flag(&options.rustc_args, "--target") {
+        options
+            .rustc_args
+            .push(format!("--target={DEFAULT_GUEST_TARGET}"));
+    }
     if !has_flag(&options.rustc_args, "--sysroot") {
         let sysroot=env::var_os("MIRI_SYSROOT").ok_or("direct MIR export requires explicit --sysroot or MIRI_SYSROOT pointing to the pinned Miri metadata sysroot")?;
         options.rustc_args.push("--sysroot".into());
@@ -2137,7 +2127,6 @@ fn run_cargo(args: &[String]) -> Result<(), String> {
     let sysroot = PathBuf::from(env!("LEAN_MIRI_PINNED_RUSTC_SYSROOT"));
     let rustc = sysroot.join("bin/rustc");
     validate_rustc_pin(rustc.as_os_str())?;
-    let host = rustc_host_from(rustc.as_os_str())?;
     let executable =
         env::current_exe().map_err(|error| format!("cannot locate exporter: {error}"))?;
     let cargo = sysroot.join("bin/cargo");
@@ -2156,9 +2145,10 @@ fn run_cargo(args: &[String]) -> Result<(), String> {
         cargo_args.remove(0);
     }
     if cargo_args.is_empty() {
-        cargo_args.push("build".into());
+        // The pinned Miri sysroot is for analysis, not native linking.
+        cargo_args.push("check".into());
     }
-    let target = cargo_target(&cargo_args).unwrap_or(host);
+    let target = cargo_target(&cargo_args).unwrap_or_else(|| DEFAULT_GUEST_TARGET.into());
     if cargo_target(&cargo_args).is_none() {
         let insertion = cargo_args
             .iter()

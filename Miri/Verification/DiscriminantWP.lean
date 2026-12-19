@@ -278,11 +278,12 @@ variable {K U : Type} [DecidableEq K]
 
 @[miri_rvalue] theorem actionPre_readImmediate (access : PlaceMachine.AccessConfig K U)
     (operand : OpTy Provenance) (post : RvalueImmTy Provenance → MachineHooks.State K U → Prop)
-    (onError : StepError → MachineHooks.State K U → Prop) (before : MachineHooks.State K U) :
+    (onError : StepError → MachineHooks.State K U → Prop) (before : MachineHooks.State K U)
+    (deinit : access.deinitMovedPlace = false) :
     actionPre (PlaceMachine.readImmediate access operand) post onError before =
       MemoryWP.immediateReadPre access operand before post onError := by
   rw [actionPre_eq_wp]
-  exact propext (MemoryWP.immediateReadPre_iff access operand before post onError).symm
+  exact propext (MemoryWP.immediateReadPre_iff access operand before post onError deinit).symm
 
 @[miri_rvalue] theorem actionPre_writeMemoryScalar (access : PlaceMachine.AccessConfig K U)
     (later : MemoryOperandLayout → Bool) (scalar : Scalar Provenance) (place : MPlaceTy Provenance)
@@ -364,8 +365,10 @@ precondition has already unfolded. -/
       OperandMachine.field (ExecutionMachine.operandHooks config) choice operand field := rfl
 
 @[miri_rvalue] theorem canonical_readImmediate (config : Config) (choice : C)
-    (operand : OpTy Provenance) :
-    (Hooks config).readImmediate choice operand = PlaceMachine.readImmediate config.access operand := rfl
+    (operand : OpTy Provenance) (deinit : config.deinitMovedPlace = false) :
+    (Hooks config).readImmediate choice operand = PlaceMachine.readImmediate config.access operand := by
+  dsimp only [ExecutionMachine.discriminantHooks, ExecutionMachine.deinitEnabled]
+  rw [deinit, Bool.false_or]
 
 attribute [miri_rvalue] CanonicalStepWP.canonical_discriminant_writeScalar
 

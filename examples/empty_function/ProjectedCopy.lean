@@ -44,6 +44,7 @@ theorem from_force (s : Static) (metadata : Metadata s) (profile : Profile s)
       ⟨.immediate .uninit,s.abi.ret.layout⟩ ⟨.local index id (some offset) identity,s.abi.ret.layout⟩ true state =
       .ok () after := by
     simp only [copyRuntimePlaceNoValidate,compatible,placeLift_ok,padding,
+      fields.takePendingMoveDeinit,
       bind,Bind.bind,EStateM.bind,pure,Pure.pure,EStateM.pure,metadata.unitSized,
       Bool.not_true,Bool.false_and,Bool.false_or,Bool.false_eq_true,↓reduceIte,bne_self_eq_false]
     unfold writePlaceImmediateNoValidate asMplaceOrMutableLocal
@@ -92,7 +93,8 @@ theorem control_from_force (s : Static) (metadata : Metadata s) (profile : Profi
       copyRuntimePlace s.cfg.projection.place s.cfg.copy () ⟨.immediate .uninit,s.abi.ret.layout⟩
         ⟨.local index id (some offset) identity,s.abi.ret.layout⟩ true := by
     funext before
-    simp [ExecutionMachine.withValidation,ExecutionMachine.projectionHooks,TypedMachineBindings.bindValidation,
+    rw [fields.bound_place s.limits]
+    simp [ExecutionMachine.withValidation,TypedMachineBindings.bindValidation,
       copyRuntimePlace,copyRuntimePlaceNoValidate,compatible,padding,metadata.unitSized,
       bind,Bind.bind,EStateM.bind,pure,Pure.pure,EStateM.pure]
   change MachineHooks.run (copyRuntimePlace _ _ () _ _ true) state = _

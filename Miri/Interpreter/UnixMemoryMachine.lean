@@ -134,7 +134,7 @@ def errnoRootPlaces (h : Hooks U C Host Payload) (state : State U) :
   let mut roots := #[]
   for thread in state.machine.threads.threads do
     if let some token := thread.lastErrorLocation then
-      let entries := (h.errnoPlaces state.machine.user.payload).filter (fun entry => entry.1.value.toNat == token)
+      let entries := (h.errnoPlaces state.machine.user.payload).filter (fun entry => entry.1.value == token)
       let some (_,place) := entries[0]? | throw (.invalidProgram "errno root token has no typed pointer")
       unless entries.size == 1 && place.layout == h.u32Layout do throw (.invalidProgram "errno root metadata mismatch")
       roots := roots.push place
@@ -148,7 +148,7 @@ def errorHooks (h : Hooks U C Host Payload) (choice : C) (choices : Choices) : I
       let state ← get
       let some thread := state.machine.threads.activeThread? | throw (.invalidProgram "errno active thread missing")
       let some token := thread.lastErrorLocation | return none
-      let entries := (h.errnoPlaces state.machine.user.payload).filter (fun entry => entry.1.value.toNat == token)
+      let entries := (h.errnoPlaces state.machine.user.payload).filter (fun entry => entry.1.value == token)
       let some (_,place) := entries[0]? | throw (.invalidProgram "errno token has no typed pointer")
       unless entries.size == 1 && place.layout == h.u32Layout do throw (.invalidProgram "errno pointer metadata mismatch")
       return some place
@@ -160,7 +160,7 @@ def errorHooks (h : Hooks U C Host Payload) (choice : C) (choices : Choices) : I
       let state ← get
       let manager := state.machine.threads
       let some thread := manager.activeThread? | throw (.invalidProgram "errno active thread missing")
-      let thread := {thread with lastErrorLocation := some id.value.toNat}
+      let thread := {thread with lastErrorLocation := some id.value}
       let payload := h.putErrnoPlaces state.machine.user.payload
         (((h.errnoPlaces state.machine.user.payload).filter fun entry => entry.1 != id).push (id,place))
       set {state with machine := {state.machine with

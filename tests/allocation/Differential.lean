@@ -35,13 +35,13 @@ private def showRead (result : Except AllocError (Array UInt8)) : String :=
 private def showAdjustedScalar (value : Scalar CtfeProvenance) : String :=
   match value.toBitsOrPtrInternal (size 8) with
   | .ok (.pointer pointer) =>
-      s!"P:8:{pointer.offset.bytes.toNat}:{pointer.provenance.allocId.value.toNat}"
+      s!"P:8:{pointer.offset.bytes.toNat}:{pointer.provenance.allocId.value}"
   | .ok (.bits bits) => s!"I:8:{bits.toNat}"
   | .error error => s!"E:{error}"
 
 private def showTestProvenance : Provenance → String
   | .wildcard => "Wild"
-  | .concrete id _ => s!"Concrete({id.value.toNat})"
+  | .concrete id _ => s!"Concrete({id.value})"
 
 private def inspectWildcardFragments (tag : String)
     (allocation : Allocation Provenance Unit) (len : Nat) : IO Unit := do
@@ -151,7 +151,7 @@ def main : IO Unit := do
       EStateM.Result String (Array String) (Pointer CtfeProvenance) :=
     fun pointer state =>
       .ok (Pointer.new targetProv (size (pointer.offset.bytes.toNat + 0x20)))
-        (state.push s!"P{pointer.provenance.allocId.value.toNat}:{pointer.offset.bytes.toNat}")
+        (state.push s!"P{pointer.provenance.allocId.value}:{pointer.offset.bytes.toNat}")
   match Allocation.adjustFromTcx source layout allocateBytes adjustPointer #[] with
   | .error reason _ => throw (IO.userError s!"adjust_from_tcx failed: {repr reason}")
   | .ok adjusted callbackOrder =>

@@ -19,14 +19,19 @@ example (config : Config) (limits : ExecutionMachine.Limits) (choice : C)
     (localFound : current.getLocal id = .ok slot)
     (layoutFound : slot.layout = some cached)
     (valueFound : current.getLocalOperand id = .ok (.indirect operand))
-    (debug : config.compiler.debugAssertions = false) :
+    (debug : config.compiler.debugAssertions = false)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     let hooks := ExecutionMachine.rvalueHooks config limits
     let place : Place := ⟨id, #[]⟩
     actionPre (hooks.evalOperand choice (.Copy place) (some hint)) post onError before =
       post ⟨.indirect operand, cached⟩ before ∧
     actionPre (hooks.evalOperand choice (.Move place) (some hint)) post onError before =
       post ⟨.indirect operand, cached⟩ before := by
-  simp only [miri_initial_wp]
+  have hOps : (ExecutionMachine.operandHooks (ExecutionMachine.withValidation config limits)).deinitMovedPlace = false := by
+    simp [ExecutionMachine.operandHooks, ExecutionMachine.deinitEnabled, ExecutionMachine.withValidation,
+      hDeinit, hAccess]
+  simp only [miri_initial_wp, hOps]
   simp only [StorageLiveWP.currentFramePre, frame, localFound, layoutFound, valueFound, debug,
     Except.mapError, scalarCheckPre, Bool.false_eq_true, ↓reduceIte, and_self]
 
@@ -93,11 +98,12 @@ Boolean layout. A failed layout query retains the state it leaves. -/
 example (hooks : OperandMachine.Hooks K U C) (choice : C)
     (before selected failed : State) (error : StepError)
     (post : Op → State → Prop) (onError : StepError → State → Prop)
+    (hDeinit : hooks.deinitMovedPlace = false)
     (flag : hooks.runtimeChecks choice .OverflowChecks before = .ok false selected)
     (layout : hooks.boolLayout choice selected = .error error failed) :
     actionPre (OperandMachine.evalOperand hooks choice (.RuntimeChecks .OverflowChecks) none)
       post onError before = onError error failed := by
-  rw [actionPre_evalOperand]
+  rw [actionPre_evalOperand _ _ _ _ _ _ hDeinit]
   simp only [actionPre, flag, layout]
 
 /-- The immediate-local path checks the machine clock after the validation
@@ -148,7 +154,8 @@ example (prepared : Miri.Input.CompilerProviders.Prepared)
     (sized : layout.layout.isSized = true) (ghost : before.machine.user.payload.ghost = true)
     (word : access.runtime.pointerSize = Size.ofBytes 8)
     (readable : isPrimitiveReadable (localMemoryLayout layout).backendRepr = true)
-    (untouched : access.retainTouched before.machine none = before.machine) :
+    (untouched : access.retainTouched before.machine none = before.machine)
+    (deinit : access.deinitMovedPlace = false) :
     actionPre ((Miri.Input.EvalPlaceConstruction.projection prepared options access allocation compiler
       vtable).localIndex choice id) post onError before = post 4 before := by
   rw [actionPre_productionLocalIndex]
@@ -156,8 +163,11 @@ example (prepared : Miri.Input.CompilerProviders.Prepared)
   simp only [PlaceReadWriteWP.localToOpPre, actionPre_productionLocalLayout,
     StorageLiveWP.actionPre_currentFrame, StorageLiveWP.currentFramePre, active, slotFound,
     Except.mapError, scalarCheckPre, cached, operand, sized, ↓reduceIte,
-    actionPre_validationInProgress, ghost, actionPre_scopedRead, PlaceReadWriteWP.actionPre_readImmediate,
-    PlaceReadWriteWP.immediateReadPre_immediate, word, readable, untouched]
+    actionPre_validationInProgress, ghost, actionPre_scopedRead]
+  have hGhostDeinit : ({ access with ghostMode := true } : ValidityMachine.Access MemoryKind Stored).deinitMovedPlace = false :=
+    deinit
+  rw [PlaceReadWriteWP.actionPre_readImmediate _ _ _ _ hGhostDeinit]
+  simp only [PlaceReadWriteWP.immediateReadPre_immediate, word, readable, untouched]
   rfl
 
 /-- Derive null-reference UB through the typed dereference used by the source
@@ -181,7 +191,8 @@ example [DecidableEq K] (access : ValidityMachine.Access K U)
     (readable : isPrimitiveReadable (localMemoryLayout sourceLayout).backendRepr = true)
     (untouched : access.retainTouched before.machine none = before.machine)
     (alignment : before.machine.user.payload.alignment = .None)
-    (validation : before.machine.user.payload.validation = .Shallow) :
+    (validation : before.machine.user.payload.validation = .Shallow)
+    (deinit : access.deinitMovedPlace = false) :
     let source : Op := ⟨.immediate (.scalar (.fromScalarInt (.ofUInt64 0))), sourceLayout⟩
     actionPre (PointerPlaceMachine.dereference access (CompilerExecutionProviders.pointerCompiler facts)
       dynamic vtable fuel choice source) post onError before =
@@ -189,7 +200,8 @@ example [DecidableEq K] (access : ValidityMachine.Access K U)
   dsimp only
   rw [actionPre_typedDereference, actionPre_ok kind]
   change actionPre (PlaceMachine.readImmediate access _) _ _ before = _
-  simp only [PlaceReadWriteWP.actionPre_readImmediate, PlaceReadWriteWP.immediateReadPre_immediate,
+  rw [PlaceReadWriteWP.actionPre_readImmediate _ _ _ _ deinit]
+  simp only [PlaceReadWriteWP.immediateReadPre_immediate,
     readable, ↓reduceIte, untouched, actionPre_pointerFromImmediate]
   rw [actionPre_ok deref]
   change actionPre ((CompilerExecutionProviders.pointerCompiler facts).layoutOf choice pointee) _ _ before = _

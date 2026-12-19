@@ -11,7 +11,7 @@ def Post (snapshot : ChoiceExecution.S) (budget count : Nat) (final : ChoiceExec
   final.user.payload.payload.user.runtime = snapshot.user.payload.payload.user.runtime ∧
   RelocationContext.view final.user.payload = RelocationContext.view snapshot.user.payload ∧
   final.dataRace = none ∧ ∃ tracker, TreeRuntimeInput.World final tracker ∧
-    tracker.global.nextPointerTag.value.toNat+(budget-count) < 2^64
+    tracker.global.nextPointerTag.value+(budget-count) < 2^64
 
 private theorem member_le_sum (values : List Nat) (value : Nat) (member : value ∈ values) : value ≤ values.sum := by
   induction values with

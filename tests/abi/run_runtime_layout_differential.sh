@@ -12,7 +12,7 @@ export CARGO_HOME="$repo_root/.cargo"
 export PATH="$ELAN_HOME/bin:$CARGO_HOME/bin:$PATH"
 
 python3 tests/abi/extract_runtime_layout_reference.py "$tmpdir/runtime_layout_reference.rs"
-"$RUSTUP_HOME/toolchains/stable-x86_64-unknown-linux-gnu/bin/rustc" \
+"$CARGO_HOME/bin/rustup" run stable rustc \
   --edition=2021 -C overflow-checks=on -Awarnings \
   "$tmpdir/runtime_layout_reference.rs" -o "$tmpdir/rust-reference"
 "$tmpdir/rust-reference" > "$tmpdir/rust.out"

@@ -1,3 +1,4 @@
+import empty_function.TagReserve
 import empty_function.UnitProtection
 import empty_function.TreeRuntimeInput
 
@@ -158,17 +159,8 @@ theorem reborrow_zero_live_concrete {K U : Type} [DecidableEq K]
     frameBorrow id entry (address-base) (.concrete parentTag) tag check resolve log precise freeze kind globals extra
     synchronize live finalTree child,released⟩
 
-private theorem successor_nonzero (tag : BorTag) (room : tag.value < 18446744073709551615) :
-    tag.value + 1 ≠ 0 := by
-  have bound : tag.value.toNat < 18446744073709551615 := UInt64.lt_iff_toNat_lt.mp room
-  have fits : tag.value.toNat+1 < 2^64 := by omega
-  intro equal
-  have impossible := congrArg UInt64.toNat equal
-  simp only [UInt64.toNat_add,UInt64.toNat_one,UInt64.toNat_zero,Nat.mod_eq_of_lt fits] at impossible
-  omega
-
-def successorTag (tag : BorTag) (room : tag.value < 18446744073709551615) : BorTag :=
-  ⟨tag.value+1,successor_nonzero tag room⟩
+def successorTag (tag : BorTag) (_room : tag.value < 18446744073709551615) : BorTag :=
+  BorTag.succUnbounded tag
 
 def allocatedTracker (tracker : MachineHooks.BorrowState)
     (room : tracker.global.nextPointerTag.value < 18446744073709551615) : MachineHooks.BorrowState :=
@@ -181,11 +173,7 @@ def allocatedMachine {K U : Type} (machine : MachineHooks.MachineState K U)
 theorem allocate_tag (global : GlobalState) (room : global.nextPointerTag.value < 18446744073709551615) :
     global.newPointerTag = .ok
       ({global with nextPointerTag := successorTag global.nextPointerTag room}, global.nextPointerTag) := by
-  have notMax : global.nextPointerTag.value ≠ 18446744073709551615 := by
-    intro equal
-    rw [equal] at room
-    exact (UInt64.lt_irrefl _) room
-  simp [GlobalState.newPointerTag,BorTag.succ,BorTag.ofUInt64,notMax,successor_nonzero global.nextPointerTag room,successorTag]
+  simp [GlobalState.newPointerTag, TagReserve.tag_next_of_room _ _ room, successorTag]
 
 set_option linter.unusedSimpArgs false in
 /-- Actual unit retagging, including checked fresh-tag allocation and frame/global

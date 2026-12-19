@@ -12,6 +12,12 @@ local notation "Request" => CallRequest P Other Extern FnABI
 local notation "Evaluated" => EvaluatedCall P Other Extern FnABI
 local notation "Errors" => StepError → S → Prop
 
+private theorem actionPre_pure_fun {A : Type} (value : A) (post : A → S → Prop) (onError : Errors) :
+    actionPre (pure value) post onError = post value := rfl
+
+private theorem actionPre_throw_fun {A : Type} (error : StepError) (post : A → S → Prop)
+    (onError : Errors) : actionPre (throw error) post onError = onError error := rfl
+
 /-- Check argument ABI before touching the destination. A successful copy of an
 in-place argument still needs to protect the source allocation. -/
 def passArgumentPre (hooks : Hooks) (choice : C) (caller : FnArg P) (callerAbi calleeAbi : ArgABI)
@@ -24,19 +30,32 @@ def passArgumentPre (hooks : Hooks) (choice : C) (caller : FnArg P) (callerAbi c
   else actionPre (hooks.checkArgumentCompat choice callerAbi calleeAbi) (fun compatible checked =>
     if !compatible then onError (.undefinedBehavior s!"AbiMismatchArgument {calleeIndex}") checked
     else
-      let copied := caller.copyFnArg
+      let restore := fun (k : S → Prop) (state : S) =>
+        match caller with
+        | .InPlace place (some snap) =>
+          actionPre (hooks.restoreInPlaceMovedBytes choice snap place) (fun _ => k) onError state
+        | _ => k state
+      let copied : OpTy P := match caller with
+        | .Copy op => op
+        | .InPlace place _ => ⟨.indirect place.mplace, place.layout⟩
       let write := actionPre (hooks.evalPlace choice dest false) (fun dest =>
         actionPre (hooks.copyAllowTransmute choice copied dest) (fun _ =>
           match caller with
           | .Copy _ => post
-          | .InPlace place => actionPre (hooks.protectArgument choice place) (fun _ => post) onError)
+          | .InPlace place _ =>
+            if hooks.deinitMovedPlace then
+              actionPre (hooks.deinitInPlaceArgument choice place) (fun _ =>
+                actionPre (hooks.protectArgument choice place) (fun _ => post) onError) onError
+            else
+              actionPre (hooks.protectArgument choice place) (fun _ => post) onError)
           onError) onError
-      if alreadyLive then write checked
-      else if !dest.projection.isEmpty then
-        onError (.invalidProgram "nonlocal destination in storage_live_dyn") checked
-      else if copied.metadata.hasMeta && copied.layout.ty != calleeTy then
-        onError (.invalidProgram "argument metadata type mismatch") checked
-      else actionPre (hooks.storageLiveDyn choice dest.localId copied.metadata) (fun _ => write) onError checked)
+      restore (fun ready =>
+        if alreadyLive then write ready
+        else if !dest.projection.isEmpty then
+          onError (.invalidProgram "nonlocal destination in storage_live_dyn") ready
+        else if copied.metadata.hasMeta && copied.layout.ty != calleeTy then
+          onError (.invalidProgram "argument metadata type mismatch") ready
+        else actionPre (hooks.storageLiveDyn choice dest.localId copied.metadata) (fun _ => write) onError ready) checked)
     onError before
 
 theorem passArgumentPre_eq_wp (hooks : Hooks) (choice : C) (caller : FnArg P)
@@ -57,21 +76,59 @@ theorem passArgumentPre_eq_wp (hooks : Hooks) (choice : C) (caller : FnArg P)
   congr 1
   funext compatible checked
   cases compatible <;> simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte] <;> try rfl
-  cases alreadyLive <;> simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-  · cases dest.projection.isEmpty <;> simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] <;> try rfl
-    by_cases metadata : caller.copyFnArg.metadata.hasMeta = true
-    · by_cases ty : (caller.copyFnArg.layout.ty == calleeTy) = true
-      · simp only [metadata, ty, Bool.not_true, Bool.and_false, Bool.false_or,
-          Bool.false_eq_true, ↓reduceIte]
-        cases caller <;> rfl
-      · have mismatch : (caller.copyFnArg.layout.ty == calleeTy) = false := Bool.eq_false_iff.mpr ty
-        simp only [metadata, mismatch, Bool.not_true, Bool.not_false, Bool.and_true,
-          Bool.false_or, Bool.false_eq_true, ↓reduceIte]
-        rfl
+  cases caller with
+  | Copy op =>
+    simp only [pure_bind, FnArg.copyFnArg]
+    cases alreadyLive <;> simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+      actionPre_bind_fun, actionPre_ite, actionPre_pure_fun, actionPre_throw_fun] <;> try rfl
+    cases dest.projection.isEmpty <;> simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+      actionPre_bind_fun, actionPre_pure_fun, actionPre_throw_fun] <;> try rfl
+    by_cases metadata : op.metadata.hasMeta = true
+    · by_cases ty : (op.layout.ty == calleeTy) = true
+      · simp only [metadata, ty, bne, Bool.not_true, Bool.and_false, Bool.false_or,
+          Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun, actionPre_pure_fun]
+      · have mismatch : (op.layout.ty == calleeTy) = false := Bool.eq_false_iff.mpr ty
+        simp only [metadata, mismatch, bne, Bool.not_true, Bool.not_false, Bool.and_true,
+          Bool.false_or, Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun, actionPre_throw_fun]
     · have noMeta := Bool.eq_false_iff.mpr metadata
-      simp only [noMeta, Bool.not_false, Bool.false_and, Bool.true_or, Bool.false_eq_true, ↓reduceIte]
-      cases caller <;> rfl
-  · cases caller <;> rfl
+      simp only [noMeta, Bool.not_false, Bool.false_and, Bool.true_or, Bool.false_eq_true, ↓reduceIte,
+        actionPre_bind_fun, actionPre_pure_fun]
+  | InPlace place snap =>
+    cases snap with
+    | none =>
+      simp only [pure_bind, FnArg.copyFnArg]
+      cases alreadyLive <;> simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        actionPre_bind_fun, actionPre_ite, actionPre_pure_fun, actionPre_throw_fun]
+      cases dest.projection.isEmpty <;> simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        actionPre_bind_fun, actionPre_pure_fun, actionPre_throw_fun] <;> try rfl
+      by_cases metadata : ({ op := Operand.indirect place.mplace, layout := place.layout } : OpTy P).metadata.hasMeta = true
+      · by_cases ty : (place.layout.ty == calleeTy) = true
+        · simp only [metadata, ty, bne, Bool.not_true, Bool.and_false, Bool.false_or,
+            Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun, actionPre_pure_fun]
+        · have mismatch : (place.layout.ty == calleeTy) = false := Bool.eq_false_iff.mpr ty
+          simp only [metadata, mismatch, bne, Bool.not_true, Bool.not_false, Bool.and_true,
+            Bool.false_or, Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun, actionPre_throw_fun]
+      · have noMeta := Bool.eq_false_iff.mpr metadata
+        simp only [noMeta, Bool.not_false, Bool.false_and, Bool.true_or, Bool.false_eq_true, ↓reduceIte,
+          actionPre_bind_fun, actionPre_pure_fun]
+    | some snap =>
+      simp only [actionPre_bind_fun]
+      congr 1
+      funext _ ready
+      cases alreadyLive <;> simp only [Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        actionPre_bind_fun, actionPre_ite, actionPre_pure_fun, actionPre_throw_fun]
+      cases dest.projection.isEmpty <;> simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        actionPre_bind_fun, actionPre_pure_fun, actionPre_throw_fun] <;> try rfl
+      by_cases metadata : ({ op := Operand.indirect place.mplace, layout := place.layout } : OpTy P).metadata.hasMeta = true
+      · by_cases ty : (place.layout.ty == calleeTy) = true
+        · simp only [metadata, ty, bne, Bool.not_true, Bool.and_false, Bool.false_or,
+            Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun, actionPre_pure_fun]
+        · have mismatch : (place.layout.ty == calleeTy) = false := Bool.eq_false_iff.mpr ty
+          simp only [metadata, mismatch, bne, Bool.not_true, Bool.not_false, Bool.and_true,
+            Bool.false_or, Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun, actionPre_throw_fun]
+      · have noMeta := Bool.eq_false_iff.mpr metadata
+        simp only [noMeta, Bool.not_false, Bool.false_and, Bool.true_or, Bool.false_eq_true, ↓reduceIte,
+          actionPre_bind_fun, actionPre_pure_fun]
 
 @[spec high] theorem spec_passArgument (hooks : Hooks) (choice : C) (caller : FnArg P)
     (callerAbi calleeAbi : ArgABI) (calleeIndex : Nat) (dest : Place) (calleeTy : TyId) (alreadyLive : Bool)
@@ -89,12 +146,6 @@ theorem passArgumentPre_eq_wp (hooks : Hooks) (choice : C) (caller : FnArg P)
   cases ran : Call.passArgument hooks choice caller callerAbi calleeAbi calleeIndex dest calleeTy alreadyLive before with
   | error => simpa only [ran] using checked
   | ok value => cases value; simpa only [ran] using checked
-
-private theorem actionPre_pure_fun {A : Type} (value : A) (post : A → S → Prop) (onError : Errors) :
-    actionPre (pure value) post onError = post value := rfl
-
-private theorem actionPre_throw_fun {A : Type} (error : StepError) (post : A → S → Prop)
-    (onError : Errors) : actionPre (throw error) post onError = onError error := rfl
 
 /-- Select one ordinary argument in the same order as frame initialization. -/
 def ordinaryArgumentPre (hooks : Hooks) (choice : C) (args : Array (FnArg P))
@@ -336,31 +387,63 @@ def allocateVarargsPre (hooks : Hooks) (choice : C)
   | [], places => post places
   | (arg, _) :: rest, places =>
     let op := arg.copyFnArg
-    actionPre (hooks.allocateStack choice op.layout) (fun place =>
+    let restore := fun (k : S → Prop) (state : S) =>
+      match arg with
+      | .InPlace srcPlace (some snap) =>
+        actionPre (hooks.restoreInPlaceMovedBytes choice snap srcPlace) (fun _ => k) onError state
+      | _ => k state
+    restore (actionPre (hooks.allocateStack choice op.layout) (fun place =>
       actionPre (hooks.copyToMemory choice op place) (fun _ =>
-        allocateVarargsPre hooks choice post onError rest (places.push place)) onError) onError
+        let finish := allocateVarargsPre hooks choice post onError rest (places.push place)
+        match arg with
+        | .InPlace srcPlace _ =>
+          if hooks.deinitMovedPlace then
+            actionPre (hooks.deinitInPlaceArgument choice srcPlace) (fun _ => finish) onError
+          else finish
+        | .Copy _ => finish) onError) onError)
 
 private theorem allocateVarargsPre_eq_list (hooks : Hooks) (choice : C)
     (post : Array (MPlaceTy P) → S → Prop) (onError : Errors) (args : List (FnArg P × ArgABI))
     (places : Array (MPlaceTy P)) :
     allocateVarargsPre hooks choice post onError args places =
-      actionPre (forIn args places (fun (arg, _) places => do
+      actionPre (forIn args places fun item places => do
+        let arg := item.1
+        if let .InPlace srcPlace (some snap) := arg then
+          hooks.restoreInPlaceMovedBytes choice snap srcPlace
         let op := arg.copyFnArg
         let place ← hooks.allocateStack choice op.layout
         hooks.copyToMemory choice op place
-        pure (.yield (places.push place)))) post onError := by
+        if let .InPlace srcPlace _ := arg then
+          if hooks.deinitMovedPlace then hooks.deinitInPlaceArgument choice srcPlace
+        pure (.yield (places.push place))) post onError := by
   induction args generalizing places with
   | nil => rfl
   | cons arg rest ih =>
-    cases arg
-    simp only [allocateVarargsPre, List.forIn_cons, actionPre_bind_fun, actionPre_pure_fun, ih]
+    rcases arg with ⟨fnArg, abi⟩
+    cases fnArg with
+    | Copy op =>
+      funext state
+      simp only [allocateVarargsPre, List.forIn_cons, FnArg.copyFnArg, bind_assoc,
+        actionPre_bind_fun, pure_bind, ih]
+    | InPlace srcPlace snap? =>
+      by_cases hDeinit : hooks.deinitMovedPlace = true
+      · cases snap? <;>
+          (funext state
+           simp only [allocateVarargsPre, List.forIn_cons, FnArg.copyFnArg, hDeinit,
+             ↓reduceIte, bind_assoc, pure_bind, actionPre_bind_fun, ih])
+      · have hNoDeinit : hooks.deinitMovedPlace = false := Bool.eq_false_iff.mpr hDeinit
+        cases snap? <;>
+          (funext state
+           simp only [allocateVarargsPre, List.forIn_cons, FnArg.copyFnArg, hNoDeinit,
+             Bool.false_eq_true, ↓reduceIte, bind_assoc, pure_bind, actionPre_bind_fun, ih])
 
 theorem allocateVarargsPre_eq_actionPre (hooks : Hooks) (choice : C)
     (args : Array (FnArg P × ArgABI)) :
     (fun post onError => allocateVarargsPre hooks choice post onError args.toList #[]) =
       actionPre (Call.allocateVarargs hooks choice args) := by
   funext post onError
-  simp [Call.allocateVarargs, ← Array.forIn_toList, allocateVarargsPre_eq_list, -bind_pure_comp]
+  rw [allocateVarargsPre_eq_list, Call.allocateVarargs, ← Array.forIn_toList]
+  rfl
 
 /-- The variadic local is initialized before checking the remaining ABI
 records. The resulting allocations are installed before writing the key. -/
@@ -746,7 +829,9 @@ theorem initStackFramePre_eq_wp (hooks : Hooks) (choice : C) (fnInstance : CallI
 next dispatch at its updated state. A failed dispatch reports its own state. -/
 def dispatchPre (hooks : Hooks) (choice : C) (post : S → Prop) (onError : Errors) :
     Nat → Request → S → Prop
-  | 0, _, before => onError (.resourceExhaustion "call dispatch budget exhausted") before
+  | 0, request, before =>
+    actionPre (Call.deallocateTempArgs hooks choice request.tempAllocs)
+      (fun _ => onError (.resourceExhaustion "call dispatch budget exhausted")) onError before
   | budget + 1, request, before =>
     actionPre (Call.initFnCallStep hooks choice request) (fun
       | none => post
@@ -758,7 +843,9 @@ theorem dispatchPre_eq_wp (hooks : Hooks) (choice : C) (budget : Nat) (request :
       wp (Call.initFnCall hooks choice budget request) (fun _ => post) onError := by
   rw [← actionPre_eq_wp]
   induction budget generalizing request with
-  | zero => rfl
+  | zero =>
+    funext before
+    simp only [dispatchPre, Call.initFnCall, actionPre_bind_fun, actionPre_throw_fun]
   | succ budget ih =>
     funext before
     simp only [dispatchPre, Call.initFnCall, actionPre_bind]
@@ -776,6 +863,7 @@ theorem evalNoArgsItem (hooks : Hooks) (choice : C) (func : Operand) (dest : Pla
     (before afterOperand afterSignature afterKind afterResolve afterInstance afterAbi ready : S)
     (operand : OpTy P) (abi : Extern) (definition : DefId) (genericArgs : Array GenericArg)
     (instanceId : CallInstance) (itemDef : DefId) (fnAbi : FnABI) (withCallerLocation : Bool)
+    (hDeinit : hooks.deinitMovedPlace = false)
     (read : hooks.evalOperand choice func before = .ok operand afterOperand)
     (signature : hooks.functionSignature choice operand.layout afterOperand = .ok (0, abi) afterSignature)
     (kind : hooks.functionKind operand.layout.ty afterSignature = .ok (.FnDef definition genericArgs) afterKind)
@@ -784,12 +872,16 @@ theorem evalNoArgsItem (hooks : Hooks) (choice : C) (func : Operand) (dest : Pla
     (computed : hooks.fnAbiOfInstance choice instanceId #[] afterInstance = .ok fnAbi afterAbi)
     (location : hooks.requiresCallerLocation instanceId afterAbi = .ok withCallerLocation ready) :
     Call.evalCalleeAndArgs hooks choice func #[] dest before =
-      .ok ⟨.Instance instanceId, #[], abi, some fnAbi, withCallerLocation⟩ ready := by
-  simp only [Call.evalCalleeAndArgs, Call.require_eq, Std.Legacy.Range.forIn_eq_forIn_range',
+      .ok ⟨.Instance instanceId, #[], abi, some fnAbi, withCallerLocation, #[]⟩ ready := by
+  have hCleanup : ∀ {A : Type} (act : CallM S A),
+      Call.cleanupTempArgsOnError hooks choice #[] act = act :=
+    fun act => Call.cleanupTempArgsOnError_empty hooks choice #[] rfl act
+  simp only [Call.evalCalleeAndArgs, Call.finishEvalCallee, hDeinit, Bool.not_false, ↓reduceIte,
+    hCleanup, Call.require_eq, Std.Legacy.Range.forIn_eq_forIn_range',
     Std.Legacy.Range.size, Array.size_empty, Nat.sub_self, Nat.zero_add, Nat.div_one,
     List.range'_zero, List.forIn_nil,
     bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure, read, signature, kind, resolved,
-    item, computed, location, Nat.zero_le, decide_true, ↓reduceIte, Array.extract_empty, Array.map_empty]
+    item, computed, location, Nat.zero_le, decide_true, Array.extract_empty, Array.map_empty]
 
 /-- After source resolution of a non-RustCall item, the remaining WP is
 callee frame initialization. The unwind action still respects the caller ABI. -/
@@ -797,6 +889,8 @@ theorem dispatchPre_item (hooks : Hooks) (choice : C) (remaining : Nat)
     (request : Request) (post : S → Prop) (onError : Errors)
     (before resolved ready : S) (fnInstance loadedInstance : CallInstance)
     (itemDef : DefId) (body : LoadedBody) (abi : FnABI)
+    (hDeinit : hooks.deinitMovedPlace = false)
+    (hTemps : request.tempAllocs.isEmpty = true)
     (callee : request.callee = .Instance fnInstance)
     (callerAbi : request.callerFnAbi = some abi)
     (kind : hooks.instanceKind fnInstance before = .ok (.Item itemDef) resolved)
@@ -809,10 +903,19 @@ theorem dispatchPre_item (hooks : Hooks) (choice : C) (remaining : Nat)
         request.destination (.goto request.target
           (if hooks.abiCanUnwind abi then request.unwind else .Unreachable)))
         (fun _ => post) onError ready := by
+  have hCleanup : ∀ {A : Type} (act : CallM S A),
+      Call.cleanupTempArgsOnError hooks choice request.tempAllocs act = act :=
+    fun act => Call.cleanupTempArgsOnError_empty hooks choice request.tempAllocs hTemps act
+  have hAllTemps : (request.tempAllocs ++ #[]).isEmpty = true := by simpa using hTemps
+  have hCleanupAll : ∀ {A : Type} (act : CallM S A),
+      Call.cleanupTempArgsOnError hooks choice (request.tempAllocs ++ #[]) act = act :=
+    fun act => Call.cleanupTempArgsOnError_empty hooks choice (request.tempAllocs ++ #[]) hAllTemps act
+  have hDealloc := Call.deallocateTempArgs_empty hooks choice (request.tempAllocs ++ #[]) hAllTemps
   cases canUnwind : hooks.abiCanUnwind abi <;>
     simp only [canUnwind, Bool.false_eq_true, ↓reduceIte] at found ⊢
   all_goals
     simp only [dispatchPre, actionPre, Call.initFnCallStep, callee, callerAbi, Option.any_some, kind,
+      hDeinit, hCleanup, hCleanupAll, hDealloc,
       bind, Bind.bind, EStateM.bind, pure, Pure.pure, EStateM.pure, canUnwind, found, ordinary,
       Bool.not_false, Bool.not_true, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   all_goals
@@ -826,18 +929,27 @@ attribute [spec] Call.require_eq Call.initFnCallStep
 successful dispatch. The removed frame supplies both return and unwind targets. -/
 def tailDispatchPre (hooks : Hooks) (choice : C) (budget : Nat)
     (evaluated : Evaluated) (post : S → Prop) (onError : Errors) (before : S) : Prop :=
-  actionPre (hooks.popRaw choice) (fun frame afterPop =>
-    match frame.returnContinuation with
-    | .stop _ => onError (.invalidProgram "cannot tailcall as root of stack") afterPop
-    | .goto target unwind =>
-      let args := evaluated.args.map fun arg => FnArg.Copy arg.copyFnArg
-      let request : Request := ⟨evaluated.callee, evaluated.callerAbi, evaluated.fnAbi, args,
-        evaluated.withCallerLocation, frame.returnPlace, target, unwind⟩
-      dispatchPre hooks choice (fun afterDispatch =>
-        actionPre (hooks.cleanup choice false frame) (fun action afterCleanup =>
-          if action == .normal then post afterCleanup
-          else onError (.invalidProgram "tailcall cleanup must return Normal") afterCleanup)
-          onError afterDispatch) onError budget request afterPop) onError before
+  actionPre (Call.cleanupTempArgsOnError hooks choice evaluated.tempAllocs (do
+    if hooks.deinitMovedPlace then
+      Call.materializeAndDeinitArgs hooks choice evaluated.args
+    else
+      pure (evaluated.args.map fun arg => FnArg.Copy arg.copyFnArg, #[])))
+    (fun (args, newTemps) ready =>
+      let allTemps := evaluated.tempAllocs ++ newTemps
+      actionPre (Call.cleanupTempArgsOnError hooks choice allTemps (do
+        let frame ← hooks.popRaw choice
+        let (ret, unwind) ← match frame.returnContinuation with
+          | .goto ret unwind => pure (ret, unwind)
+          | .stop _ => throw (.invalidProgram "cannot tailcall as root of stack")
+        pure (frame, ret, unwind)))
+        (fun (frame, ret, unwind) afterPop =>
+          let request : Request := ⟨evaluated.callee, evaluated.callerAbi, evaluated.fnAbi, args,
+            evaluated.withCallerLocation, frame.returnPlace, ret, unwind, allTemps⟩
+          dispatchPre hooks choice (fun afterDispatch =>
+            actionPre (hooks.cleanup choice false frame) (fun action afterCleanup =>
+              if action == .normal then post afterCleanup
+              else onError (.invalidProgram "tailcall cleanup must return Normal") afterCleanup)
+              onError afterDispatch) onError budget request afterPop) onError ready) onError before
 
 theorem tailDispatchPre_eq_wp (hooks : Hooks) (choice : C) (budget : Nat)
     (evaluated : Evaluated) (post : S → Prop) (onError : Errors) :
@@ -846,20 +958,21 @@ theorem tailDispatchPre_eq_wp (hooks : Hooks) (choice : C) (budget : Nat)
   rw [← actionPre_eq_wp]
   funext before
   simp only [tailDispatchPre, Call.initFnTailCall, actionPre_bind_fun]
-  cases ran : hooks.popRaw choice before with
-  | error => simp only [actionPre, ran]
-  | ok frame afterPop =>
-    simp only [actionPre_ok ran]
-    cases frame.returnContinuation with
-    | stop => simp only [actionPre_bind_fun, actionPre_throw]
-    | goto target unwind =>
-      simp only [actionPre_bind_fun, actionPre_pure, dispatchPre_eq_wp, ← actionPre_eq_wp]
-      congr 1
-      funext value afterDispatch
-      cases value
-      congr 1
-      funext action afterCleanup
-      cases action <;> rfl
+  congr 1
+  funext pair ready
+  rcases pair with ⟨args, newTemps⟩
+  dsimp only
+  congr 1
+  funext popped afterPop
+  rcases popped with ⟨frame, ret, unwind⟩
+  dsimp only
+  rw [dispatchPre_eq_wp, ← actionPre_eq_wp]
+  congr 1
+  funext value afterDispatch
+  cases value
+  congr 1
+  funext action afterCleanup
+  cases action <;> rfl
 
 /-- Ordinary calls check their original location after dispatch, using the
 state returned by each stack query. -/
@@ -873,7 +986,8 @@ def callPre (hooks : Hooks) (choice : C) (budget : Nat) (term : Terminator)
           actionPre (Call.evalCalleeAndArgs hooks choice func args dest) (fun evaluated =>
             let request : Request := ⟨evaluated.callee, evaluated.callerAbi, evaluated.fnAbi,
               evaluated.args, evaluated.withCallerLocation, destPlace, target,
-              if evaluated.fnAbi.any hooks.abiCanUnwind then unwind else .Unreachable⟩
+              if evaluated.fnAbi.any hooks.abiCanUnwind then unwind else .Unreachable,
+              evaluated.tempAllocs⟩
             dispatchPre hooks choice
               (actionPre hooks.stackIsEmpty (fun empty afterEmpty =>
                 if empty then post afterEmpty

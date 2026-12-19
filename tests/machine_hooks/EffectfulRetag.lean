@@ -38,7 +38,7 @@ def request : RetagPipeline.Request := {
 
 structure External where
   machine : MachineHooks.MachineState Unit (List String)
-  observed : Array (AccessKind × AllocRange × Bool × UInt64) := #[]
+  observed : Array (AccessKind × AllocRange × Bool × Nat) := #[]
 
 def effectHooks : RetagPipeline.Effectful.Hooks Unit External StepError := {
   dataRace := some fun core external allocId kind range => Id.run do
@@ -63,7 +63,18 @@ def makeExternal (memory : MemoryState Provenance BorrowTree Unit) (raceSecond :
     threadInfo := [⟨some zeroIndex, none⟩, ⟨some oneIndex, none⟩] }
   let threads := { ThreadManager.initial false with
     threads := [ThreadRecord.initial none none, ThreadRecord.initial none none] }
-  return ⟨⟨memory, none, some global, threads, Std.ExtTreeMap.ofArray #[(id, allocation)], #[], []⟩, #[]⟩
+  return {
+    machine := {
+      memory := memory
+      borrowTracker := none
+      dataRace := some global
+      threads := threads
+      raceAllocations := Std.ExtTreeMap.ofArray #[(id, allocation)]
+      allocationSpans := #[]
+      user := []
+    }
+    observed := #[]
+  }
 
 end EffectfulRetagTests
 open EffectfulRetagTests

@@ -10,16 +10,16 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 65536
 
 /-- Entry-tag exhaustion is preserved as its actual checked invariant stop. -/
-theorem maximum (s : Static) (metadata : Metadata s) (profile : Profile s)
+theorem tag_failure (s : Static) (metadata : Metadata s) (profile : Profile s)
     (place : MPlaceTy Provenance) (frames : Array LocalUnit.F) (frame : LocalUnit.F)
     (before : Machine) (tracker : MachineHooks.BorrowState)
     (layout : place.layout = s.abi.ret.layout)
     (enabled : before.borrowTracker = some tracker)
-    (maximum : tracker.global.nextPointerTag.value = 18446744073709551615) :
+    (failure : tracker.global.newPointerTag = .error (.pointerTagOverflow tracker.global.nextPointerTag)) :
     Outcome s place frames frame before := by
   have fields := CanonicalUnitRetag.fields s metadata profile
-  obtain ⟨reason,actual⟩ := ResourceFailures.protect_maximum_failure s.cfg.retag s.limits.retag place
-    (LocalUnit.current frames frame before) tracker _ (fields.size place layout) enabled maximum
+  obtain ⟨reason,actual⟩ := ResourceFailures.protect_tag_failure s.cfg.retag s.limits.retag place
+    (LocalUnit.current frames frame before) tracker _ (fields.size place layout) enabled failure
   exact Or.inl ⟨.invalidProgram reason,LocalUnit.current frames frame before,actual,rfl⟩
 
 private theorem reborrow_ensure_error {K U : Type} [DecidableEq K]
@@ -99,7 +99,7 @@ theorem ensure_error (s : Static) (metadata : Metadata s) (profile : Profile s)
 
 open Lean Elab Command in
 run_cmd do
-  for name in #[``maximum,``ensure_error] do
+  for name in #[``tag_failure,``ensure_error] do
     for dependency in (← collectAxioms name) do
       unless #[``propext,``Quot.sound,``Classical.choice].contains dependency do
         throwError "unapproved actual protection stop axiom {dependency} in {name}"

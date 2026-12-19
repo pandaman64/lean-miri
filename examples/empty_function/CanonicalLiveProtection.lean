@@ -62,7 +62,7 @@ theorem protect (s : Static) (metadata : Metadata s) (profile : Profile s)
   have allocatedWorld : TreeRuntimeInput.World allocated {input.tracker with global} :=
     ProtectionWorld.allocated before input.tracker oldWorld global tag tagged
   obtain ⟨_room,tagEq,next,_roots,_protectors,_tracked⟩ := ResourceFailures.tag_success input.tracker.global global tag tagged
-  have below : tag.value.toNat < global.nextPointerTag.value.toNat := by rw [tagEq,next];omega
+  have below : tag.value < global.nextPointerTag.value := by rw [tagEq,next];omega
   have registeredWorld : TreeRuntimeInput.World registered (registeredTracker {input.tracker with global} tag) :=
     ProtectionWorld.registered allocated {input.tracker with global} allocatedWorld tag below
   cases initialLive : before.memory.live[id]? with

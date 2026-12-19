@@ -100,27 +100,29 @@ inductive LiveAllocationInfoError where
 structure MemoryState (Prov Extra MachineKind : Type) where
   /-- Mirrors rustc's `AllocMap::next_id`, which starts at one and increments
   monotonically for every reserved local or imported-global allocation. -/
-  nextAllocId : UInt64 := 1
+  nextAllocId : Nat := 1
+  /-- Opt-in identity supply mode (default `.u64`, matching rustc). -/
+  idSupplyMode : IdSupplyMode := .u64
   idSupplyExhausted : Bool := false
-  private issuedIdTable : KeyedArray UInt64 AllocId (fun (id : AllocId) => id.value) :=
+  private issuedIdTable : KeyedArray Nat AllocId (fun (id : AllocId) => id.value) :=
     .empty (fun (id : AllocId) => id.value)
   live : Std.ExtTreeMap AllocId (LocalAllocation Prov Extra MachineKind) := {}
   dead : Std.ExtTreeMap AllocId DeadAllocation := {}
-  private globalTable : KeyedArray UInt64 GlobalAllocation
+  private globalTable : KeyedArray Nat GlobalAllocation
       (fun (global : GlobalAllocation) => global.allocId.value) :=
     .empty (fun (global : GlobalAllocation) => global.allocId.value)
   /-- Canonical exporter graph ID to runtime rustc-compatible AllocId. -/
   private importedGlobalTable : KeyedArray Nat (Nat × AllocId) (@Prod.fst Nat AllocId) :=
     .empty (@Prod.fst Nat AllocId)
   /-- Reverse key for source-node lookup by runtime allocation ID. -/
-  private importedGlobalRuntimeTable : KeyedArray UInt64 (UInt64 × Nat) (@Prod.fst UInt64 Nat) :=
-    .empty (@Prod.fst UInt64 Nat)
+  private importedGlobalRuntimeTable : KeyedArray Nat (Nat × Nat) (@Prod.fst Nat Nat) :=
+    .empty (@Prod.fst Nat Nat)
   /-- Locally registered machine-specific function values. The source keeps
   these in `extra_fn_ptr_map`, independently of regular allocation bytes. -/
-  private extraFnPtrTable : KeyedArray UInt64 AllocId (fun (id : AllocId) => id.value) :=
+  private extraFnPtrTable : KeyedArray Nat AllocId (fun (id : AllocId) => id.value) :=
     .empty (fun (id : AllocId) => id.value)
   /-- Locally registered variable-argument-list allocations. -/
-  private vaListTable : KeyedArray UInt64 AllocId (fun (id : AllocId) => id.value) :=
+  private vaListTable : KeyedArray Nat AllocId (fun (id : AllocId) => id.value) :=
     .empty (fun (id : AllocId) => id.value)
   /-- TCX global byte dedup keys, sharing this allocation supply. Imported
   compiler identities are seeded only from exact salt-query evidence. -/
@@ -131,7 +133,7 @@ structure MemoryState (Prov Extra MachineKind : Type) where
   sourceAllocIdWorldActive : Bool := false
   sourceAllocIdNext : UInt64 := 1
   sourceAllocIdExhausted : Bool := false
-  private sourceAllocIdByRuntimeTable : KeyedArray UInt64 (AllocId × UInt64)
+  private sourceAllocIdByRuntimeTable : KeyedArray Nat (AllocId × UInt64)
       (fun (pair : AllocId × UInt64) => pair.1.value) :=
     .empty (fun (pair : AllocId × UInt64) => pair.1.value)
   private runtimeBySourceAllocIdTable : KeyedArray UInt64 (UInt64 × AllocId)
@@ -253,7 +255,7 @@ def setImportedGlobalIds (state : MemoryState Prov Extra MachineKind)
     (entries : Array (Nat × AllocId)) : MemoryState Prov Extra MachineKind :=
   { state with
     importedGlobalTable := KeyedArray.ofArray (@Prod.fst Nat AllocId) entries
-    importedGlobalRuntimeTable := KeyedArray.ofArray (@Prod.fst UInt64 Nat)
+    importedGlobalRuntimeTable := KeyedArray.ofArray (@Prod.fst Nat Nat)
       (entries.map fun pair => (pair.2.value, pair.1)) }
 
 def setExtraFunctionIds (state : MemoryState Prov Extra MachineKind) (ids : Array AllocId) :
@@ -280,7 +282,7 @@ def empty : MemoryState Prov Extra MachineKind := {
   dead := {}
   globalTable := .empty (fun (global : GlobalAllocation) => global.allocId.value)
   importedGlobalTable := .empty (@Prod.fst Nat AllocId)
-  importedGlobalRuntimeTable := .empty (@Prod.fst UInt64 Nat)
+  importedGlobalRuntimeTable := .empty (@Prod.fst Nat Nat)
   extraFnPtrTable := .empty (fun (id : AllocId) => id.value)
   vaListTable := .empty (fun (id : AllocId) => id.value)
   sourceAllocIdByRuntimeTable := .empty (fun (pair : AllocId × UInt64) => pair.1.value)
@@ -303,11 +305,17 @@ def reserveAllocId (state : MemoryState Prov Extra MachineKind) :
   let rawId := state.sourceAllocIdNext
   if state.sourceAllocIdWorldActive && rawId == 0 then
     return ({ state with sourceAllocIdExhausted := true }, .error .exhausted)
-  let advanced := { state with nextAllocId := state.nextAllocId + 1 }
+  let currentId :=
+    if state.idSupplyMode == .u64 then state.nextAllocId % UInt64.size
+    else state.nextAllocId
+  let nextId :=
+    if state.idSupplyMode == .u64 then (currentId + 1) % UInt64.size
+    else currentId + 1
+  let advanced := { state with nextAllocId := nextId }
   let advanced := if state.sourceAllocIdWorldActive then
       { advanced with sourceAllocIdNext := rawId + 1 }
     else advanced
-  match AllocId.ofUInt64 state.nextAllocId with
+  match AllocId.ofNat currentId with
   | none =>
       return ({ advanced with idSupplyExhausted := true }, .error .exhausted)
   | some allocId =>
@@ -320,6 +328,32 @@ def reserveAllocId (state : MemoryState Prov Extra MachineKind) :
             runtimeBySourceAllocIdTable := advanced.runtimeBySourceAllocIdTable.push (rawId, allocId) }
         else advanced
       return (advanced, .ok allocId)
+
+/-- A successful reservation never returns an already-issued or live ID. -/
+theorem reserveAllocId_fresh (before after : MemoryState Prov Extra MachineKind) (id : AllocId)
+    (actual : before.reserveAllocId = (after, .ok id)) :
+    id ∉ before.issuedIds ∧ before.live[id]? = none := by
+  have result := congrArg Prod.snd actual
+  have absent : containsId before id = false := by
+    unfold reserveAllocId at result
+    simp only [Id.run, pure, Pure.pure] at result
+    repeat' first | (split at result) | (simp_all)
+  simp only [containsId, Bool.or_eq_false_iff] at absent
+  obtain ⟨⟨⟨issued, live⟩, _⟩, _⟩ := absent
+  constructor
+  · intro member
+    rw [KeyedArray.contains_rows] at issued
+    have inKeys : id.value ∈ before.issuedIds.map (fun (x : AllocId) => x.value) :=
+      Array.mem_map.mpr ⟨id, member, rfl⟩
+    have found := Array.contains_iff_mem.mpr inKeys
+    simp only [issuedIds] at found
+    rw [issued] at found
+    contradiction
+  · apply Std.ExtTreeMap.getElem?_eq_none
+    intro member
+    have present := Std.ExtTreeMap.mem_iff_contains.mp member
+    rw [live] at present
+    contradiction
 
 def sourceAllocIdForRuntime? (state : MemoryState Prov Extra MachineKind) (id : AllocId) : Option UInt64 :=
   (state.sourceAllocIdByRuntimeTable.find? id.value).map Prod.snd
@@ -481,9 +515,9 @@ def removeUnreachable (state : MemoryState Prov Extra MachineKind) (reachable : 
     MemoryState Prov Extra MachineKind :=
   { state with dead := state.dead.filter fun id _ => reachable.contains id }
 
-private theorem highWater_absent {V : Type} {keyFn : V → UInt64}
-    (table : KeyedArray UInt64 V keyFn) (cursor : UInt64)
-    (below : ∀ row ∈ table.toArray, (keyFn row).toNat < cursor.toNat) :
+private theorem highWater_absent {V : Type} {keyFn : V → Nat}
+    (table : KeyedArray Nat V keyFn) (cursor : Nat)
+    (below : ∀ row ∈ table.toArray, keyFn row < cursor) :
     table.contains cursor = false := by
   rw [KeyedArray.contains_rows]
   cases found : (table.toArray.map keyFn).contains cursor with
@@ -500,12 +534,13 @@ private theorem highWater_absent {V : Type} {keyFn : V → UInt64}
 reservation. No future allocation/byte/choice operation succeeds by assumption. -/
 theorem reserve_of_highWater (state : MemoryState Prov Extra MachineKind)
     (available : state.idSupplyExhausted = false) (nonzero : state.nextAllocId ≠ 0)
+    (h_u64 : state.idSupplyMode = .u64 → state.nextAllocId < UInt64.size)
     (sourceAvailable : state.sourceAllocIdWorldActive = true → state.sourceAllocIdExhausted = false)
     (sourceNonzero : state.sourceAllocIdWorldActive = true → state.sourceAllocIdNext ≠ 0)
-    (issued : ∀ id ∈ state.issuedIds, id.value.toNat < state.nextAllocId.toNat)
-    (live : ∀ id ∈ state.live, id.value.toNat < state.nextAllocId.toNat)
-    (global : ∀ row ∈ state.globals, row.allocId.value.toNat < state.nextAllocId.toNat)
-    (dead : ∀ id ∈ state.dead, id.value.toNat < state.nextAllocId.toNat) :
+    (issued : ∀ id ∈ state.issuedIds, id.value < state.nextAllocId)
+    (live : ∀ id ∈ state.live, id.value < state.nextAllocId)
+    (global : ∀ row ∈ state.globals, row.allocId.value < state.nextAllocId)
+    (dead : ∀ id ∈ state.dead, id.value < state.nextAllocId) :
     ∃ after, state.reserveAllocId = (after,.ok ⟨state.nextAllocId,nonzero⟩) := by
   have issuedAbsent : state.issuedIdTable.contains state.nextAllocId = false :=
     highWater_absent _ _ (by simpa only [issuedIds] using issued)
@@ -525,13 +560,39 @@ theorem reserve_of_highWater (state : MemoryState Prov Extra MachineKind)
       exact False.elim (Nat.lt_irrefl _ bound)
   have absent : containsId state ⟨state.nextAllocId,nonzero⟩ = false := by
     simp only [containsId,issuedAbsent,globalAbsent,liveAbsent,deadAbsent,Bool.false_or]
-  cases active : state.sourceAllocIdWorldActive with
-  | false =>
-    simp [reserveAllocId,available,active,AllocId.ofUInt64,nonzero,absent,Id.run,pure,Pure.pure]
-  | true =>
-    have source := sourceAvailable active
-    have sourceNZ := sourceNonzero active
-    simp [reserveAllocId,available,active,source,sourceNZ,AllocId.ofUInt64,nonzero,absent,Id.run,pure,Pure.pure]
+  have e1 : (IdSupplyMode.u64 == IdSupplyMode.u64) = true := rfl
+  have e2 : (IdSupplyMode.unbounded == IdSupplyMode.u64) = false := rfl
+  cases hm : state.idSupplyMode with
+  | u64 =>
+    have hmod : state.nextAllocId % UInt64.size = state.nextAllocId := Nat.mod_eq_of_lt (h_u64 hm)
+    cases active : state.sourceAllocIdWorldActive with
+    | false =>
+      simp [reserveAllocId,available,active,hm,e1,hmod,AllocId.ofNat,nonzero,absent,Id.run,pure,Pure.pure]
+    | true =>
+      have source := sourceAvailable active
+      have sourceNZ := sourceNonzero active
+      simp [reserveAllocId,available,active,hm,e1,hmod,source,sourceNZ,AllocId.ofNat,nonzero,absent,Id.run,pure,Pure.pure]
+  | unbounded =>
+    cases active : state.sourceAllocIdWorldActive with
+    | false =>
+      simp [reserveAllocId,available,active,hm,e2,AllocId.ofNat,nonzero,absent,Id.run,pure,Pure.pure]
+    | true =>
+      have source := sourceAvailable active
+      have sourceNZ := sourceNonzero active
+      simp [reserveAllocId,available,active,hm,e2,source,sourceNZ,AllocId.ofNat,nonzero,absent,Id.run,pure,Pure.pure]
+
+theorem reserve_of_highWater_unbounded (state : MemoryState Prov Extra MachineKind)
+    (unbounded : state.idSupplyMode = .unbounded)
+    (available : state.idSupplyExhausted = false) (nonzero : state.nextAllocId ≠ 0)
+    (sourceAvailable : state.sourceAllocIdWorldActive = true → state.sourceAllocIdExhausted = false)
+    (sourceNonzero : state.sourceAllocIdWorldActive = true → state.sourceAllocIdNext ≠ 0)
+    (issued : ∀ id ∈ state.issuedIds, id.value < state.nextAllocId)
+    (live : ∀ id ∈ state.live, id.value < state.nextAllocId)
+    (global : ∀ row ∈ state.globals, row.allocId.value < state.nextAllocId)
+    (dead : ∀ id ∈ state.dead, id.value < state.nextAllocId) :
+    ∃ after, state.reserveAllocId = (after,.ok ⟨state.nextAllocId,nonzero⟩) :=
+  reserve_of_highWater state available nonzero (fun h => by rw [unbounded] at h; cases h)
+    sourceAvailable sourceNonzero issued live global dead
 
 end MemoryState
 

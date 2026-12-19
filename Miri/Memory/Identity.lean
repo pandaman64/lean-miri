@@ -9,8 +9,16 @@ either identity. Allocation liveness belongs to the allocation state.
 
 namespace Miri.Memory
 
+/-- Opt-in identity supply mode. `.u64` (default) reproduces rustc/Miri's
+`AtomicU64` / `NonZero<u64>` exhaustion; `.unbounded` models mathematical
+unbounded identities for verification consumers. -/
+inductive IdSupplyMode where
+  | u64
+  | unbounded
+  deriving DecidableEq, Repr, BEq
+
 structure AllocId where
-  value : UInt64
+  value : Nat
   nonzero : value ≠ 0
   deriving DecidableEq, Repr
 
@@ -20,8 +28,8 @@ instance : Ord AllocId where
   compare a b := compare a.value b.value
 
 instance : Std.TransOrd AllocId where
-  eq_swap := Std.OrientedOrd.eq_swap (α := UInt64)
-  isLE_trans := Std.TransOrd.isLE_trans (α := UInt64)
+  eq_swap := Std.OrientedOrd.eq_swap (α := Nat)
+  isLE_trans := Std.TransOrd.isLE_trans (α := Nat)
 
 instance : Std.LawfulEqOrd AllocId where
   eq_of_compare {a b} h := by
@@ -31,31 +39,39 @@ instance : Std.LawfulEqOrd AllocId where
     cases values
     rfl
 
-def ofUInt64 (value : UInt64) : Option AllocId :=
+def ofNat (value : Nat) : Option AllocId :=
   if h : value = 0 then none else some ⟨value, h⟩
 
-theorem zero_is_rejected : ofUInt64 0 = none := by
-  simp [ofUInt64]
+def ofUInt64 (value : UInt64) : Option AllocId := ofNat value.toNat
 
-theorem constructed_value {value : UInt64} {id : AllocId}
-    (h : ofUInt64 value = some id) : id.value = value := by
-  unfold ofUInt64 at h
+theorem zero_is_rejected : ofUInt64 0 = none := by
+  simp [ofUInt64, ofNat]
+
+theorem constructed_nat_value {value : Nat} {id : AllocId}
+    (h : ofNat value = some id) : id.value = value := by
+  unfold ofNat at h
   split at h
   · contradiction
   · cases h
     rfl
 
+theorem constructed_value {value : UInt64} {id : AllocId}
+    (h : ofUInt64 value = some id) : id.value = value.toNat :=
+  constructed_nat_value h
+
 end AllocId
 
 structure BorTag where
-  value : UInt64
+  value : Nat
   nonzero : value ≠ 0
   deriving DecidableEq, Repr
 
 namespace BorTag
 
-def ofUInt64 (value : UInt64) : Option BorTag :=
+def ofNat (value : Nat) : Option BorTag :=
   if h : value = 0 then none else some ⟨value, h⟩
+
+def ofUInt64 (value : UInt64) : Option BorTag := ofNat value.toNat
 
 def one : BorTag := ⟨1, by decide⟩
 
@@ -63,11 +79,17 @@ instance : Inhabited BorTag := ⟨one⟩
 
 /-- Source `NonZero<u64>::checked_add(1)` preserves overflow as `None`. -/
 def succ (tag : BorTag) : Option BorTag :=
-  if tag.value = 18446744073709551615 then none
-  else ofUInt64 (tag.value + 1)
+  if tag.value < UInt64.size - 1 then ofNat (tag.value + 1) else none
+
+def succUnbounded (tag : BorTag) : BorTag := ⟨tag.value + 1, Nat.succ_ne_zero tag.value⟩
+
+def next (mode : IdSupplyMode) (tag : BorTag) : Option BorTag :=
+  match mode with
+  | .u64 => succ tag
+  | .unbounded => some (succUnbounded tag)
 
 theorem zero_is_rejected : ofUInt64 0 = none := by
-  simp [ofUInt64]
+  simp [ofUInt64, ofNat]
 
 theorem max_has_no_successor (h : tag.value = 18446744073709551615) :
     succ tag = none := by simp [succ, h]

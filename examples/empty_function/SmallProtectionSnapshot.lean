@@ -20,11 +20,11 @@ theorem unresolved (s : Static) (metadata : Metadata s) (profile : Profile s)
     afterState.machine.memory = before.memory ∧
       afterState.machine.user.addresses = before.user.addresses := by
   have fields := CanonicalUnitRetag.fields s metadata profile
-  rcases ResourceFailures.tag_total tracker.global with ⟨maximum,failed⟩ |
+  rcases ResourceFailures.tag_total tracker.global with ⟨_maximum,failed⟩ |
       ⟨global,tagged,room,counter,roots,protectors,tracked⟩
-  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_maximum_failure s.cfg.retag s.limits.retag place
+  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_tag_failure s.cfg.retag s.limits.retag place
       (LocalUnit.current frames frame before) tracker (some (Size.ZERO,Align.ONE))
-      (fields.size place layout) enabled maximum
+      (fields.size place layout) enabled failed
     rw [success] at actual
     cases actual
   · let after := allocatedMachine before tracker global
@@ -61,11 +61,11 @@ theorem resolved_nondata (s : Static) (metadata : Metadata s) (profile : Profile
     afterState.machine.memory = before.memory ∧
       afterState.machine.user.addresses = before.user.addresses := by
   have fields := CanonicalUnitRetag.fields s metadata profile
-  rcases ResourceFailures.tag_total tracker.global with ⟨maximum,failed⟩ |
+  rcases ResourceFailures.tag_total tracker.global with ⟨_maximum,failed⟩ |
       ⟨global,tagged,room,counter,roots,protectors,tracked⟩
-  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_maximum_failure s.cfg.retag s.limits.retag place
+  · obtain ⟨reason,actual⟩ := ResourceFailures.protect_tag_failure s.cfg.retag s.limits.retag place
       (LocalUnit.current frames frame before) tracker (some (Size.ZERO,Align.ONE))
-      (fields.size place layout) enabled maximum
+      (fields.size place layout) enabled failed
     rw [success] at actual
     cases actual
   · let entered := allocatedMachine before tracker global

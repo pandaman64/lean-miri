@@ -20,7 +20,7 @@ theorem step {budget : Nat} (before : WholeCall.State) (generation : AddressGene
     (remaining maximumSize maximumAlignment : Nat) (nextPlan : GlobalAddressState → Plan budget)
     (world : TreeRuntimeInput.World before.machine tracker)
     (numeric : InputDraft.GenerationResources generation remaining maximumSize maximumAlignment)
-    (one : 1 ≤ remaining) (tagRoom : tracker.global.nextPointerTag.value.toNat+remaining < 2^64)
+    (one : 1 ≤ remaining) (tagRoom : tracker.global.nextPointerTag.value+remaining < 2^64)
     (descriptor : before.machine.memory.findGlobal? provenance.allocId = some
       ⟨provenance.allocId,.memory,source.byteSize,source.align,source.mutability,some (.memory source)⟩)
     (metadata : before.machine.memory.getAllocInfo provenance.allocId = .ok info)
@@ -44,7 +44,7 @@ theorem step {budget : Nat} (before : WholeCall.State) (generation : AddressGene
       (ChoiceExecution.tapeAccess.get final).policy = .strict ∧
       InputDraft.GenerationRepresentation {before with machine := final} next ∧
       TreeRuntimeInput.World final nextTracker ∧
-      nextTracker.global.nextPointerTag.value.toNat+(remaining-1) < 2^64 ∧
+      nextTracker.global.nextPointerTag.value+(remaining-1) < 2^64 ∧
       InputDraft.GenerationResources next (remaining-1) maximumSize maximumAlignment ∧ final.dataRace = none ∧
       final.user.payload.payload.user.runtime = before.machine.user.payload.payload.user.runtime ∧
       RelocationContext.view final.user.payload = RelocationContext.view before.machine.user.payload ∧
@@ -52,7 +52,7 @@ theorem step {budget : Nat} (before : WholeCall.State) (generation : AddressGene
         final.user.addresses.baseAddr.find? (fun row => row.allocId == oldId) = some old) ∧
       RootReservedPost.Fence nextTracker.global reserved ∧ RootFramePost.Frame tracker.global nextTracker.global ∧
       AddressStaticPost.view final.user.addresses = AddressStaticPost.view before.machine.user.addresses := by
-  have tagOne : tracker.global.nextPointerTag.value.toNat+1 < 2^64 := by omega
+  have tagOne : tracker.global.nextPointerTag.value+1 < 2^64 := by omega
   cases cached : before.machine.user.addresses.baseAddr.find? (fun row => row.allocId == provenance.allocId) with
   | none =>
     have abi := alignment cached

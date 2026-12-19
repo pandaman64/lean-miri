@@ -96,7 +96,7 @@ theorem first_memory (s : WholeCall.Static) (p : WholeCall.Packet)
         (ChoiceExecution.tapeAccess.get final) ∧
       ∃ next nextTracker, InputDraft.GenerationRepresentation {p.before with machine := final} next ∧
         TreeRuntimeInput.World final nextTracker ∧
-        nextTracker.global.nextPointerTag.value.toNat+(resources.budget-1) < 2^64 ∧
+        nextTracker.global.nextPointerTag.value+(resources.budget-1) < 2^64 ∧
         InputDraft.GenerationResources next (resources.budget-1) resources.maximumSize resources.maximumAlignment ∧ final.dataRace = none := by
   have sourceInput := memory_source s p input id source selected absent noFunction noVaList descriptor
   have listMember : row ∈ source.provenanceMap.ptrs.toList := by rw [rows]; simp
@@ -115,7 +115,7 @@ theorem first_memory (s : WholeCall.Static) (p : WholeCall.Packet)
     simpa only [identity] using targetInput.live
   have minimum : 64 ≤ Specification.work s p := by unfold Specification.work; omega
   have one : 1 ≤ resources.budget := by have := resources.reserve; omega
-  have tagRoom : input.tracker.global.nextPointerTag.value.toNat + 1 < 2^64 := by
+  have tagRoom : input.tracker.global.nextPointerTag.value + 1 < 2^64 := by
     have reserved := resources.tagRoom input.tracker input.world.enabled
     omega
   have rooms := RawResources.room s p resources generation representation.current info.size info.align alignment

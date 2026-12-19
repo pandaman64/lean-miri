@@ -18,7 +18,7 @@ def Invariant (snapshot : ChoiceExecution.S) (reserved : BorTag) (budget index :
   RelocationContext.view current.user.payload = RelocationContext.view snapshot.user.payload ∧
   current.dataRace = none ∧
   ∃ tracker, TreeRuntimeInput.World current tracker ∧
-    tracker.global.nextPointerTag.value.toNat+(budget-index) < 2^64 ∧ RootReservedPost.Fence tracker.global reserved ∧
+    tracker.global.nextPointerTag.value+(budget-index) < 2^64 ∧ RootReservedPost.Fence tracker.global reserved ∧
       (∀ initialTracker, snapshot.borrowTracker = some initialTracker → RootFramePost.Frame initialTracker.global tracker.global)
 
 /-- Entirely cached relocation lists need no generator representation or
@@ -54,7 +54,7 @@ theorem convert (snapshot : ChoiceExecution.S) (source : Allocation CtfeProvenan
   obtain ⟨target,descriptor⟩ := targets row member
   obtain ⟨base,oldCache⟩ := cached row member
   have one : 1 ≤ budget-index := by omega
-  have tagOne : tracker.global.nextPointerTag.value.toNat+1 < 2^64 := by omega
+  have tagOne : tracker.global.nextPointerTag.value+1 < 2^64 := by omega
   obtain ⟨tag,final,actual,memPost,threadPost,addressPost,tapePost,global,tagged,enabled,race,runtimePost,contextPost⟩ :=
     RelocationRoot.memory_cached current hooks externStatic tracker row.2
       (RelocationBytePrimitives.word layout (RelocationBytePrimitives.snapshot source) row.1.bytes.toNat)

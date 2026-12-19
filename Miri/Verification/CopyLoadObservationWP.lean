@@ -69,13 +69,15 @@ theorem liveScalarLoadPre [DecidableEq K] (config : Config)
     (range : AllocRange)
     (component : (allocRange checked.resolved.offset (localMemoryLayout operand.layout).size).subrange
       (allocRange Size.ZERO (localMemoryLayout operand.layout).size) = .ok range)
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     MemoryWP.immediateReadPre config operand before post onError =
     selectedScalarLoadPre config operand before primitive checked.accessHooks checked.rawMemory
       checked.resolved.allocId checked.resolved.extra checked.resolved.offset entry checked.allocation
       range post onError := by
   apply propext
-  rw [MemoryWP.immediateReadPre_iff, MemoryWP.readImmediate_iff,
+  rw [MemoryWP.immediateReadPre_iff config operand before post onError deinit,
+    MemoryWP.readImmediate_iff config operand post onError before deinit,
     MemoryWP.scalarRead_resultPre_iff config operand place primitive validRange
     post onError before checked indirect backend width]
   unfold MemoryWP.CheckedPlaceAccess.pre selectedScalarLoadPre selectedScalarImagePre
@@ -199,7 +201,8 @@ theorem commitThenReadSame [DecidableEq K] (config : Config) (before copied : St
     (range : AllocRange)
     (component : (allocRange checked.resolved.offset (localMemoryLayout operand.layout).size).subrange
       (allocRange Size.ZERO (localMemoryLayout operand.layout).size) = .ok range)
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     CopyMemoryWP.commitPre config id (.ok () updated)
       (fun _ after => MemoryWP.immediateReadPre config operand after post onError) onError before =
     selectedScalarLoadPre config operand copied primitive checked.accessHooks copied.machine.memory
@@ -209,8 +212,8 @@ theorem commitThenReadSame [DecidableEq K] (config : Config) (before copied : St
     copiedAllocation_selected config before id entry updated _ copied commit live checked same
   simp only [CopyMemoryWP.commitPre, commit, copiedState]
   rw [liveScalarLoadPre config operand copied place primitive validRange checked
-    {entry with allocation := updated} present indirect backend width aligned range component,
-    raw, same, allocation]
+    {entry with allocation := updated} present indirect backend width aligned range component
+    post onError deinit, raw, same, allocation]
 
 /-- An actual canonical byte copy can use the typed load as its next
 continuation. The pointer, bounds, diagnostic, race and synchronization
@@ -220,7 +223,7 @@ theorem wp_copyThenLoad [DecidableEq K] (config : Config)
     (source dest : Pointer (Option Provenance)) (size : Size) (repeatCount : UInt64)
     (nonoverlapping : Bool) (operand : OpTy Provenance)
     (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
-    (before : State) :
+    (before : State) (deinit : config.deinitMovedPlace = false) :
     wp (do
       GlobalMemoryCopyMachine.genericCopy config addresses arithmetic source dest size repeatCount nonoverlapping
       PlaceMachine.readImmediate config operand) post onError before ↔
@@ -231,7 +234,7 @@ theorem wp_copyThenLoad [DecidableEq K] (config : Config)
       fun copied => MemoryWP.immediateReadPre config operand copied post onError := by
     rw [RvalueWP.actionPre_eq_wp]
     funext copied
-    exact propext (MemoryWP.immediateReadPre_iff ..).symm
+    exact propext (MemoryWP.immediateReadPre_iff config operand copied post onError deinit).symm
   rw [nextEq]
 
 end Miri.Verification.CopyLoadObservationWP

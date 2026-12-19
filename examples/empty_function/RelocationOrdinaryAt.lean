@@ -37,7 +37,7 @@ def Post (current : ChoiceExecution.S) (budget count : Nat) (reserved : BorTag) 
   RelocationContext.view final.user.payload = RelocationContext.view current.user.payload ∧
   AddressStaticPost.Facts current.user.addresses final.user.addresses ∧ final.dataRace = none ∧
   ∃ tracker, TreeRuntimeInput.World final tracker ∧
-    tracker.global.nextPointerTag.value.toNat+(budget-count) < 2^64 ∧ RootReservedPost.Fence tracker.global reserved ∧
+    tracker.global.nextPointerTag.value+(budget-count) < 2^64 ∧ RootReservedPost.Fence tracker.global reserved ∧
       (∀ initialTracker, current.borrowTracker = some initialTracker → RootFramePost.Frame initialTracker.global tracker.global)
 
 /-- The original raw input and reserves apply at the actual tag-reservation
@@ -52,7 +52,7 @@ theorem convert (s : WholeCall.Static) (p : WholeCall.Packet)
     (tape : ChoiceExecution.tapeAccess.get current = ChoiceExecution.tapeAccess.get p.before.machine)
     (thread : current.threads.activeThread = p.before.machine.threads.activeThread)
     (tracker : MachineHooks.BorrowState) (world : TreeRuntimeInput.World current tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat+(resources.budget-1) < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value+(resources.budget-1) < 2^64)
     (noRace : current.dataRace = none) (reserved : BorTag) (fence : RootReservedPost.Fence tracker.global reserved)
     (id : AllocId) (source : Allocation CtfeProvenance Unit) (selected : ChoiceAdmission.SelectedId p id)
     (absent : p.before.machine.memory.live[id]? = none)

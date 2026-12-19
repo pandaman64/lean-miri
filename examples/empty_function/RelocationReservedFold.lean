@@ -35,7 +35,7 @@ def Invariant (snapshot : WholeCall.State) (source : Allocation CtfeProvenance U
     InputDraft.GenerationRepresentation {snapshot with machine := current} generation ∧
     TreeRuntimeInput.World current tracker ∧
     InputDraft.GenerationResources generation (budget-index) maximumSize maximumAlignment ∧
-    tracker.global.nextPointerTag.value.toNat+(budget-index) < 2^64 ∧
+    tracker.global.nextPointerTag.value+(budget-index) < 2^64 ∧
     (ChoiceExecution.tapeAccess.get current).policy = .strict ∧ current.dataRace = none ∧
     Fits (SourceChoicePlan.ordered snapshot (demands source index) current.user.addresses)
       (ChoiceExecution.tapeAccess.get current) ∧ RootReservedPost.Fence tracker.global reserved ∧

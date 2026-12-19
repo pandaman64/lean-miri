@@ -142,7 +142,7 @@ structure RuntimeProfile (s : Static) (p : Packet) : Prop where
 structure AllocationMargins (p : Packet) : Prop where
   available : p.before.machine.memory.idSupplyExhausted = false
   nonzero : p.before.machine.memory.nextAllocId ≠ 0
-  room : p.before.machine.memory.nextAllocId.toNat + 1 < 2^64
+  room : p.before.machine.memory.nextAllocId + 1 < 2^64
   sourceAvailable : p.before.machine.memory.sourceAllocIdWorldActive = true →
     p.before.machine.memory.sourceAllocIdExhausted = false
   sourceNonzero : p.before.machine.memory.sourceAllocIdWorldActive = true →
@@ -176,7 +176,7 @@ structure ResourceMargins (s : Static) (p : Packet)
   configuredRetag : budget ≤ s.options.limits.retag
   dynamic : budget ≤ s.options.place.dynamicFuel
   tagRoom : ∀ tracker, p.before.machine.borrowTracker = some tracker →
-    tracker.global.nextPointerTag.value.toNat + budget < 2^64
+    tracker.global.nextPointerTag.value + budget < 2^64
   nodeRoom : ∀ (id : AllocId) (entry : InputDraft.Entry), p.before.machine.memory.live[id]? = some entry →
     entry.allocation.extra.nodes.size + budget < 2^32
   maximumSize : Nat

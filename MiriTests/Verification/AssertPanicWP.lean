@@ -73,4 +73,22 @@ example (config : Config) (limits : ExecutionMachine.Limits) (info : SourceInfo)
   miri_assert_panic_wp
   simpa only [RvalueWP.actionPre, lookup, ExecutionCalls.helpers, missingMir] using accept
 
+/-- When `preservePanicDriver := true`, `canonicalHooks` dispatches
+`panic.driver.callFunction` directly without wrapping `helpers.loadMir`. -/
+example (config : Config) (limits : ExecutionMachine.Limits)
+    (instanceId : CallInstance) (args : Array (RvalueImmTy Provenance)) (unwind : UnwindAction)
+    (before failed : State) (error : StepError)
+    (post : State → Prop) (onError : StepError → State → Prop)
+    (hPreserve : config.preservePanicDriver = true)
+    (directPanic : config.panic.driver.callFunction () instanceId args (.goto none unwind) before =
+      .error error failed)
+    (accept : onError error failed) :
+    RvalueWP.actionPre
+      ((AssertPanicWP.canonicalHooks config limits).driver.callFunction () instanceId args
+        (.goto none unwind))
+      (fun _ => post) onError before := by
+  rw [AssertPanicWP.canonicalCallPre_preserved config limits () instanceId args (.goto none unwind)
+    post onError hPreserve]
+  simpa only [RvalueWP.actionPre, directPanic] using accept
+
 end MiriTests.Verification.AssertPanicWP

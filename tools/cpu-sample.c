@@ -1,4 +1,4 @@
-// Linux x86-64 diagnostic CPU sampling, without perf_event permissions.
+// Linux diagnostic CPU sampling, without perf_event permissions.
 // Records monotonic time, interrupted PCs, thread IDs and optional caller PCs.
 // Symbol lookup is offline. Optional libunwind mode records local caller PCs.
 #define _GNU_SOURCE
@@ -30,9 +30,16 @@ static void sample(int signal, siginfo_t *info, void *context) {
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
         ucontext_t *state = context;
+#if defined(__x86_64__)
+        uint64_t pc = (uint64_t)state->uc_mcontext.gregs[REG_RIP];
+#elif defined(__aarch64__)
+        uint64_t pc = state->uc_mcontext.pc;
+#else
+        uint64_t pc = 0;
+#endif
         uint64_t row[3 + CALLERS] = {
             (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec,
-            (uint64_t)state->uc_mcontext.gregs[REG_RIP],
+            pc,
             (uint64_t)syscall(SYS_gettid)
         };
 #ifdef WITH_LIBUNWIND

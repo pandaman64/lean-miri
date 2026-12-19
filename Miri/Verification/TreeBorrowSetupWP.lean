@@ -20,7 +20,7 @@ attribute [spec] PointerSource.globalRootPointer FunctionPointers.rootPointer
 at the original global state. -/
 def newTagPre (state : GlobalState) (post : GlobalState → BorTag → Prop)
     (failure : GlobalStateError → Prop) : Prop :=
-  match BorTag.succ state.nextPointerTag with
+  match BorTag.next state.tagSupplyMode state.nextPointerTag with
   | none => failure (.pointerTagOverflow state.nextPointerTag)
   | some next => post { state with nextPointerTag := next } state.nextPointerTag
 
@@ -30,7 +30,7 @@ theorem newTagPre_iff (state : GlobalState) (post : GlobalState → BorTag → P
     | .ok (after, tag) => post after tag
     | .error error => failure error) ↔ newTagPre state post failure := by
   unfold GlobalState.newPointerTag newTagPre
-  cases BorTag.succ state.nextPointerTag <;> rfl
+  cases BorTag.next state.tagSupplyMode state.nextPointerTag <;> rfl
 
 /-- Repeated root lookups reuse the stored tag, including when the fresh-tag
 counter is already exhausted. -/
@@ -53,7 +53,7 @@ theorem rootTagPre_iff (state : GlobalState) (id : AllocId)
   | none =>
     dsimp only
     unfold newTagPre GlobalState.newPointerTag
-    cases BorTag.succ state.nextPointerTag <;> rfl
+    cases BorTag.next state.tagSupplyMode state.nextPointerTag <;> rfl
 
 /-- Call-owned tags are removed only after the ordered release accesses
 succeeded. This recurrence preserves any tags owned by other call frames

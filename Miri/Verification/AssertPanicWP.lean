@@ -174,7 +174,9 @@ def canonicalHooks (config : Config) (limits : ExecutionMachine.Limits) : PanicH
   let call := ExecutionMachine.callHooks checked limits
   { checked.panic with
     evalOperand := fun c op => OperandMachine.evalOperand (ExecutionMachine.operandHooks checked) c op none
-    driver := FunctionCalls.bindUnwind checked.panic.driver (ExecutionCalls.helpers checked.helpers call) }
+    driver :=
+      if checked.preservePanicDriver then checked.panic.driver
+      else FunctionCalls.bindUnwind checked.panic.driver (ExecutionCalls.helpers checked.helpers call) }
 
 theorem canonicalCallPre (config : Config) (limits : ExecutionMachine.Limits)
     (choice : C) (instanceId : CallInstance) (args : Array Value) (continuation : ReturnContinuation)
@@ -182,9 +184,32 @@ theorem canonicalCallPre (config : Config) (limits : ExecutionMachine.Limits)
     actionPre ((canonicalHooks config limits).driver.callFunction choice instanceId args continuation)
         (fun _ => post) onError =
       let checked := ExecutionMachine.withValidation config limits
-      internalCallPre (ExecutionCalls.helpers checked.helpers (ExecutionMachine.callHooks checked limits))
-        choice instanceId args continuation post onError :=
-  actionPre_internalCall _ _ _ _ _ _ _
+      if checked.preservePanicDriver then
+        actionPre (checked.panic.driver.callFunction choice instanceId args continuation)
+          (fun _ => post) onError
+      else
+        internalCallPre (ExecutionCalls.helpers checked.helpers (ExecutionMachine.callHooks checked limits))
+          choice instanceId args continuation post onError := by
+  dsimp only [canonicalHooks]
+  cases h : (ExecutionMachine.withValidation config limits).preservePanicDriver with
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    exact actionPre_internalCall _ _ _ _ _ _ _
+  | true =>
+    simp only [↓reduceIte]
+
+theorem canonicalCallPre_preserved (config : Config) (limits : ExecutionMachine.Limits)
+    (choice : C) (instanceId : CallInstance) (args : Array Value) (continuation : ReturnContinuation)
+    (post : State → Prop) (onError : Errors)
+    (hPreserve : config.preservePanicDriver = true) :
+    actionPre ((canonicalHooks config limits).driver.callFunction choice instanceId args continuation)
+        (fun _ => post) onError =
+      actionPre (config.panic.driver.callFunction choice instanceId args continuation)
+        (fun _ => post) onError := by
+  dsimp only [canonicalHooks]
+  have hChecked : (ExecutionMachine.withValidation config limits).preservePanicDriver = true := hPreserve
+  rw [hChecked]
+  rfl
 
 theorem wp_panic (config : Config) (limits : ExecutionMachine.Limits)
     (choice : C) (message : AssertKind) (unwind : UnwindAction)

@@ -50,11 +50,11 @@ theorem query (s : Static) (metadata : Metadata s) (profile : Profile s)
         input.tracker enabled frameBorrow place.layout id offset parent resolve error classified afterState actual)
     | ok info =>
       by_cases data : info.kind = .liveData
-      · rcases ResourceFailures.tag_total input.tracker.global with ⟨maximum,failed⟩ |
+      · rcases ResourceFailures.tag_total input.tracker.global with ⟨_maximum,failed⟩ |
           ⟨global,tagged,room,counter,roots,protectors,tracked⟩
-        · obtain ⟨reason,failedActual⟩ := ResourceFailures.protect_maximum_failure s.cfg.retag s.limits.retag place.place
+        · obtain ⟨reason,failedActual⟩ := ResourceFailures.protect_tag_failure s.cfg.retag s.limits.retag place.place
             (LocalUnit.current frames frame before) input.tracker _
-            ((CanonicalUnitRetag.fields s metadata profile).size place.place place.layout) enabled maximum
+            ((CanonicalUnitRetag.fields s metadata profile).size place.place place.layout) enabled failed
           rw [actual] at failedActual
           cases failedActual
         · exact CanonicalLiveProtectionQuery.query s metadata profile p input place.place

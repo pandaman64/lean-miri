@@ -26,7 +26,7 @@ private theorem index_zero (index : UniIndex) (zero : index.toNat = 0) : index =
 global tag counter. No ordering against a separately reserved child tag is
 required or asserted. -/
 def fresh (root next : BorTag) (size : Size)
-    (below : root.value.toNat < next.value.toNat) :
+    (below : root.value < next.value) :
     TreeRuntimeInput.TreeFormed (BorrowTree.new root size) next := by
   let node : TreeNode := {
     tag := root

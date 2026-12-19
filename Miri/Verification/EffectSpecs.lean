@@ -325,10 +325,7 @@ effect, so registered terminator rules can be used after the pre-hook. -/
     (config : ExecutionMachine.Config K U C O X Host) (limits : ExecutionMachine.Limits)
     (choice : C) (intrinsic : NonDivergingIntrinsic) :
     toEffect ((ExecutionMachine.stepHooks config limits).intrinsic choice intrinsic) =
-      Intrinsics.evalNondivergingWith
-        (ExecutionMachine.memoryIntrinsicHooks (ExecutionMachine.withValidation config limits))
-        (fun c op => OperandMachine.evalOperand
-          (ExecutionMachine.operandHooks (ExecutionMachine.withValidation config limits)) c op none)
+      ExecutionMachine.evalNondivergingIntrinsic (ExecutionMachine.withValidation config limits)
         choice intrinsic :=
   machine_run_effect _
 

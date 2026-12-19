@@ -29,55 +29,52 @@ not an aliasing violation. No memory callback is executed after that failure. -/
       .error (.invalidProgram reason) state := by
   exact TypedRetag.retagPlace_tag_failure h budget place policy state tracker measured sizeQuery enabled failure
 
- theorem max_tag_fails (global : GlobalState)
-    (maximum : global.nextPointerTag.value = 18446744073709551615) :
-    global.newPointerTag = .error (.pointerTagOverflow global.nextPointerTag) := by
-  simp [GlobalState.newPointerTag,BorTag.succ,maximum]
-
- theorem protect_maximum_failure {K U : Type} [DecidableEq K]
+ theorem protect_tag_failure {K U : Type} [DecidableEq K]
     (h : TypedRetag.Hooks K U) (budget : Nat) (place : MPlaceTy Provenance)
     (state : MachineHooks.State K U) (tracker : MachineHooks.BorrowState)
     (measured : Option (Size × Align))
     (sizeQuery : h.sizeAndAlign place = pure measured)
     (enabled : state.machine.borrowTracker = some tracker)
-    (maximum : tracker.global.nextPointerTag.value = 18446744073709551615) :
+    (failure : tracker.global.newPointerTag = .error (.pointerTagOverflow tracker.global.nextPointerTag)) :
     ∃ reason, TypedRetag.protectInPlaceFunctionArgument h budget place state =
       .error (.invalidProgram reason) state := by
   obtain ⟨reason,failed⟩ := retag_tag_failure h budget place MachineHooks.protectionPolicy
-    state tracker measured sizeQuery enabled (max_tag_fails tracker.global maximum)
+    state tracker measured sizeQuery enabled failure
   refine ⟨reason,?_⟩
   unfold TypedRetag.protectInPlaceFunctionArgument TypedRetag.protectPlace
   simp [enabled,failed,bind,Bind.bind,EStateM.bind,get,getThe,MonadStateOf.get,EStateM.get,
     pure,Pure.pure,EStateM.pure]
 
-/-- The finite u64 tag supply either advances once, or stops with its exact
-checked-overflow error. No numeric room is an input assumption. -/
+/-- Both supplies advance exactly once on success. Only the finite supply
+can stop at its checked overflow boundary. -/
  theorem tag_total (global : GlobalState) :
-    (global.nextPointerTag.value = 18446744073709551615 ∧
+    ((global.tagSupplyMode = .u64 ∧ 18446744073709551615 ≤ global.nextPointerTag.value) ∧
       global.newPointerTag = .error (.pointerTagOverflow global.nextPointerTag)) ∨
     (∃ after, global.newPointerTag = .ok (after,global.nextPointerTag) ∧
-      global.nextPointerTag.value.toNat + 1 < 2^64 ∧
-      after.nextPointerTag.value.toNat = global.nextPointerTag.value.toNat + 1 ∧
+      (global.tagSupplyMode = .u64 → global.nextPointerTag.value + 1 < 2^64) ∧
+      after.nextPointerTag.value = global.nextPointerTag.value + 1 ∧
       after.rootPointerTags = global.rootPointerTags ∧
       after.protectedTags = global.protectedTags ∧
       after.trackedPointerTags = global.trackedPointerTags) := by
-  by_cases maximum : global.nextPointerTag.value = 18446744073709551615
-  · exact Or.inl ⟨maximum,max_tag_fails global maximum⟩
-  · have room : global.nextPointerTag.value.toNat + 1 < 2^64 := by
-      have bound := UInt64.toNat_lt global.nextPointerTag.value
-      have different : global.nextPointerTag.value.toNat ≠ 18446744073709551615 := by
-        intro equal
-        exact maximum (UInt64.toNat_inj.mp equal)
-      omega
-    obtain ⟨after,actual,count,cache,protectors,tracked⟩ := TagReserve.child global [] (by simpa using room)
-    exact Or.inr ⟨after,actual,room,by simpa using count,cache,protectors,tracked⟩
+  let after := {global with nextPointerTag := BorTag.succUnbounded global.nextPointerTag}
+  cases mode : global.tagSupplyMode with
+  | unbounded =>
+    exact Or.inr ⟨after, by simp [GlobalState.newPointerTag, BorTag.next, mode, after],
+      by simp [mode], rfl, rfl, rfl, rfl⟩
+  | u64 =>
+    by_cases room : global.nextPointerTag.value < 18446744073709551615
+    · exact Or.inr ⟨after, by simp [GlobalState.newPointerTag, TagReserve.tag_next_of_room _ _ room, after],
+        fun _ => by change global.nextPointerTag.value < 18446744073709551615 at room; omega,
+        rfl, rfl, rfl, rfl⟩
+    · exact Or.inl ⟨⟨rfl, by change ¬global.nextPointerTag.value < 18446744073709551615 at room; omega⟩,
+        by simp [GlobalState.newPointerTag, BorTag.next, BorTag.succ, mode, room]⟩
 
 /-- Successful execution supplies its own room and unchanged root cache; a
 whole-domain theorem may split on the actual result rather than assume room. -/
  theorem tag_success (global after : GlobalState) (tag : BorTag)
     (actual : global.newPointerTag = .ok (after,tag)) :
-    global.nextPointerTag.value.toNat + 1 < 2^64 ∧ tag = global.nextPointerTag ∧
-      after.nextPointerTag.value.toNat = global.nextPointerTag.value.toNat + 1 ∧
+    (global.tagSupplyMode = .u64 → global.nextPointerTag.value + 1 < 2^64) ∧ tag = global.nextPointerTag ∧
+      after.nextPointerTag.value = global.nextPointerTag.value + 1 ∧
       after.rootPointerTags = global.rootPointerTags ∧
       after.protectedTags = global.protectedTags ∧
       after.trackedPointerTags = global.trackedPointerTags := by
@@ -90,7 +87,7 @@ whole-domain theorem may split on the actual result rather than assume room. -/
 
  theorem root_total (global : GlobalState) (id : AllocId) :
     (∃ after tag, global.rootPointerTag id = .ok (after,tag)) ∨
-    (global.rootTag? id = none ∧ global.nextPointerTag.value = 18446744073709551615 ∧
+    (global.rootTag? id = none ∧ (global.tagSupplyMode = .u64 ∧ 18446744073709551615 ≤ global.nextPointerTag.value) ∧
       global.rootPointerTag id = .error (.pointerTagOverflow global.nextPointerTag)) := by
   cases cached : global.rootTag? id with
   | some tag => exact Or.inl ⟨global,tag,GlobalState.rootPointerTag_existing global id tag cached⟩

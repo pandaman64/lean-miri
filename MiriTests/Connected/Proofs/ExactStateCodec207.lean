@@ -204,7 +204,7 @@ deriving instance DecidableEq for Miri.Input.HostRuntime.Storage
 deriving instance DecidableEq for Miri.Interpreter.RaceMode.Selection
 deriving instance DecidableEq for Miri.Input.EvalWorld.World
 
-#synth DecidableEq (KeyedArray UInt64 AllocId (fun (id : AllocId) => id.value))
+#synth DecidableEq (KeyedArray Nat AllocId (fun (id : AllocId) => id.value))
 #synth DecidableEq (MemoryState Provenance Miri.TreeBorrows.BorrowTree MiriMemoryKind)
 #synth DecidableEq (MachineHooks.MachineState MiriMemoryKind Unit)
 #synth DecidableEq (BlockingIo.Manager Unit)

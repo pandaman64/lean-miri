@@ -60,7 +60,7 @@ theorem convert (s : WholeCall.Static) (p : WholeCall.Packet)
       TreeRuntimeInput.World
         (MemoryExtras.putAllocation (extras s) {middle with borrowTracker := some {tracker with global}} id {weakMemory := none})
         {tracker with global} ∧ middle.memory = p.before.machine.memory ∧
-      global.nextPointerTag.value.toNat ≤ tracker.global.nextPointerTag.value.toNat+1 := by
+      global.nextPointerTag.value ≤ tracker.global.nextPointerTag.value+1 := by
   have pointerWidth : (CanonicalLatentMemory.source s).address.arithmetic = ⟨Size.ofBytes 8⟩ := by
     change (⟨s.prepared.compiler.runtime.target.pointerSize⟩ : PointerArithmetic) = _
     rw [metadata.pointerSize]
@@ -72,7 +72,7 @@ theorem convert (s : WholeCall.Static) (p : WholeCall.Packet)
   obtain ⟨memory,_threads,runtime,_context,noRace,tracker,world,tags⟩ := post
   have sourceInput := RelocationInput.memory_source s p input id source selected absent noFunction noVaList descriptor
   have spare := RelocationOrdinaryConversion.spare s p resources id source sourceInput.physical descriptor
-  have tagOne : tracker.global.nextPointerTag.value.toNat+1 < 2^64 := by omega
+  have tagOne : tracker.global.nextPointerTag.value+1 < 2^64 := by omega
   have vacancy := vacant s p input id source selected absent noFunction noVaList descriptor
   have middleVacant : ((extras s).get middle.user).allocations.any (fun row => row.1 == id) = false := by
     change middle.user.payload.payload.user.runtime.extras.allocations.any (fun row => row.1 == id) = false

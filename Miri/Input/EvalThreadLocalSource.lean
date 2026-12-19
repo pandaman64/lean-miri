@@ -30,7 +30,7 @@ private def cached (definition : MIR.DefId) : M Os R P H D O Aff B Host (Option 
   if entries.isEmpty then return none
   unless entries.length == 1 do throw (.invalidProgram "TLS allocation map has duplicate active-thread entries")
   let some entry := entries.head? | throw (.invalidProgram "TLS allocation map entry vanished")
-  let pointers := (data machine.user).statics.filter fun pointer => pointer.runtimeId.value.toNat == entry.pointerToken
+  let pointers := (data machine.user).statics.filter fun pointer => pointer.runtimeId.value == entry.pointerToken
   unless pointers.size == 1 do throw (.invalidProgram "TLS allocation token lacks unique typed pointer")
   let some pointer := pointers[0]? | throw (.invalidProgram "TLS typed pointer vanished")
   unless pointer.definition == definition && pointer.thread == machine.threads.activeThread do
@@ -90,7 +90,7 @@ private def publish (definition : MIR.DefId) (id : AllocId) (pointer : Pointer P
   if tls.statics.any (fun entry => entry.definition == definition && entry.thread == thread) then
     throw (.invalidProgram "TLS typed registry contains an unpublished duplicate")
   let threads := {machine.threads with threadLocalAllocs :=
-    machine.threads.threadLocalAllocs ++ [⟨definition,thread,id.value.toNat⟩]}
+    machine.threads.threadLocalAllocs ++ [⟨definition,thread,id.value⟩]}
   let tls := {tls with statics := tls.statics.push ⟨definition,thread,id,pointer⟩}
   set {machine with threads, user := putData machine.user tls}
 

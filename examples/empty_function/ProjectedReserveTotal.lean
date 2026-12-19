@@ -9,17 +9,6 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 2000000
 set_option linter.unusedSimpArgs false
 
-theorem reserve_id (before after : MemoryState Provenance BorrowTree MiriMemoryKind) (id : AllocId)
-    (actual : before.reserveAllocId = (after,.ok id)) : id.value = before.nextAllocId := by
-  have result := congrArg Prod.snd actual
-  unfold MemoryState.reserveAllocId at result
-  simp only [Id.run,pure,Pure.pure] at result
-  repeat' first | (split at result) | (simp_all [AllocId.ofUInt64])
-  all_goals
-    have concrete : ∃ h : before.nextAllocId ≠ 0, (⟨before.nextAllocId,h⟩ : AllocId) = id := by assumption
-    obtain ⟨_,same⟩ := concrete
-    exact (congrArg AllocId.value same).symm
-
 /-- Actual successful reservation provides freshness without numeric headroom;
 checked exhaustion remains the exact pure error branch. -/
 theorem total (s : Static) (p : Packet) (input : InputDraft.CurrentInputDraft s p)
@@ -27,7 +16,6 @@ theorem total (s : Static) (p : Packet) (input : InputDraft.CurrentInputDraft s 
     (∃ reserved error, p.before.machine.memory.reserveAllocId = (reserved,.error error)) ∨
     (∃ (reserved : MemoryState Provenance BorrowTree MiriMemoryKind) (id : AllocId),
       p.before.machine.memory.reserveAllocId = (reserved,.ok id) ∧
-      id.value = p.before.machine.memory.nextAllocId ∧
       reserved.live = p.before.machine.memory.live ∧
       p.before.machine.user.payload.payload.user.runtime.extras.allocations.any (fun row => row.1 == id) = false ∧
       p.before.machine.user.addresses.baseAddr.find? (fun row => row.allocId == id) = none ∧
@@ -37,20 +25,16 @@ theorem total (s : Static) (p : Packet) (input : InputDraft.CurrentInputDraft s 
     cases outcome with
     | error error => exact Or.inl ⟨reserved,error,rfl⟩
     | ok id =>
-      have identity := reserve_id _ _ _ reservedEq
-      have nonzero : p.before.machine.memory.nextAllocId ≠ 0 := by rw [←identity];exact id.nonzero
-      have canonical : id = (⟨p.before.machine.memory.nextAllocId,nonzero⟩ : AllocId) := by
-        cases id with
-        | mk value nonzeroId => cases identity; rfl
+      obtain ⟨unissued, missingLive⟩ := MemoryState.reserveAllocId_fresh _ _ _ reservedEq
       have representation := input.projectedAllocator needed (AllocatorActive.of_success _ _ _ reservedEq)
       have fields := ProjectedAllocation.reserve_registry p.before.machine.memory
       rw [reservedEq] at fields
-      refine Or.inr ⟨reserved,id,rfl,identity,fields.1,?_,?_,?_⟩
-      · simpa only [←canonical] using ProjectedAllocation.extras_fresh s p representation nonzero
-      · simpa only [←canonical] using RawResources.fresh_base_issued p.before representation nonzero
-      · apply Std.ExtTreeMap.getElem?_eq_none
-        intro member
-        have below := representation.live id member
-        rw [identity] at below
-        exact Nat.lt_irrefl _ below
+      refine Or.inr ⟨reserved,id,rfl,fields.1,?_,?_,missingLive⟩
+      · apply Array.any_eq_false.mpr
+        intro index valid found
+        exact unissued (by simpa only [beq_iff_eq.mp found] using
+          representation.extrasIssued _ (Array.getElem_mem valid))
+      · apply Array.find?_eq_none.mpr
+        intro row member found
+        exact unissued (by simpa only [beq_iff_eq.mp found] using representation.basesIssued row member)
 end EmptyFunction.ProjectedReserveTotal

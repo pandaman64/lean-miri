@@ -18,16 +18,12 @@ private theorem tag_room (s : WholeCall.Static) (p : WholeCall.Packet)
     have reserve := resources.reserve
     unfold Specification.work at reserve
     omega
-  change input.tracker.global.nextPointerTag.value.toNat < 18446744073709551615
+  change input.tracker.global.nextPointerTag.value < 18446744073709551615
   omega
 
 private theorem successor_nat (tracker : MachineHooks.BorrowState)
     (room : tracker.global.nextPointerTag.value < 18446744073709551615) :
-    (allocatedTracker tracker room).global.nextPointerTag.value.toNat = tracker.global.nextPointerTag.value.toNat+1 := by
-  change (tracker.global.nextPointerTag.value+1).toNat = _
-  rw [UInt64.toNat_add,UInt64.toNat_one,Nat.mod_eq_of_lt]
-  change tracker.global.nextPointerTag.value.toNat < 18446744073709551615 at room
-  omega
+    (allocatedTracker tracker room).global.nextPointerTag.value = tracker.global.nextPointerTag.value+1 := rfl
 
 private theorem allocated_world (machine : ChoiceExecution.S) (tracker : MachineHooks.BorrowState)
     (world : TreeRuntimeInput.World machine tracker)
@@ -37,12 +33,12 @@ private theorem allocated_world (machine : ChoiceExecution.S) (tracker : Machine
   refine ⟨rfl,⟨?_,?_⟩,?_⟩
   · intro row member
     have prior := world.globals.protectedBelow row member
-    change row.1.value.toNat < (allocatedTracker tracker room).global.nextPointerTag.value.toNat
+    change row.1.value < (allocatedTracker tracker room).global.nextPointerTag.value
     rw [next]
     omega
   · intro row member
     have prior := world.globals.rootsBelow row member
-    change row.2.value.toNat < (allocatedTracker tracker room).global.nextPointerTag.value.toNat
+    change row.2.value < (allocatedTracker tracker room).global.nextPointerTag.value
     rw [next]
     omega
   · intro id entry member
@@ -124,16 +120,16 @@ theorem protect (s : WholeCall.Static) (p : WholeCall.Packet)
     exact input.world.liveTrees query entry (by simpa only [memory] using member)
   have enteredWorld : TreeRuntimeInput.World entered enteredTracker := allocated_world machine input.tracker initialWorld room
   have next := successor_nat input.tracker room
-  have tags : enteredTracker.global.nextPointerTag.value.toNat+(resources.budget-1) < 2^64 := by
+  have tags : enteredTracker.global.nextPointerTag.value+(resources.budget-1) < 2^64 := by
     have prior := resources.tagRoom input.tracker input.world.enabled
-    change (allocatedTracker input.tracker room).global.nextPointerTag.value.toNat+_ < _
+    change (allocatedTracker input.tracker room).global.nextPointerTag.value+_ < _
     rw [next]
     have reserve := resources.reserve
     unfold Specification.work at reserve
     omega
   have fence : RootReservedPost.Fence enteredTracker.global input.tracker.global.nextPointerTag := by
     refine ⟨?_,?_⟩
-    · change input.tracker.global.nextPointerTag.value.toNat < (allocatedTracker input.tracker room).global.nextPointerTag.value.toNat
+    · change input.tracker.global.nextPointerTag.value < (allocatedTracker input.tracker room).global.nextPointerTag.value
       rw [next]
       omega
     · intro row member equal

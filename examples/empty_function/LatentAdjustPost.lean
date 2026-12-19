@@ -41,7 +41,7 @@ theorem initExtra [DecidableEq K]
     (extras : MemoryExtras.Hooks K U P) (machine : MachineHooks.MachineState K U)
     (id : AllocId) (size : Size) (align : Align) (tracker : MachineHooks.BorrowState)
     (world : TreeRuntimeInput.World machine tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat+1 < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value+1 < 2^64)
     (noRace : machine.dataRace = none)
     (vacant : (extras.get machine.user).allocations.any (fun row => row.1 == id) = false) :
     ∃ global root,
@@ -52,7 +52,7 @@ theorem initExtra [DecidableEq K]
       TreeRuntimeInput.World
         (MemoryExtras.putAllocation extras {machine with borrowTracker := some {tracker with global}} id {weakMemory := none})
         {tracker with global} ∧
-      global.nextPointerTag.value.toNat ≤ tracker.global.nextPointerTag.value.toNat+1 := by
+      global.nextPointerTag.value ≤ tracker.global.nextPointerTag.value+1 := by
   obtain ⟨global,root,tagged,_protected,_tracked⟩ := RelocationRoot.root_tag_room tracker.global id tagRoom
   refine ⟨global,root,tagged,initExtra_tagged extras machine id size align tracker global root world.enabled tagged noRace vacant,?_,?_⟩
   · exact RootTagPost.world machine _ tracker global id root world rfl rfl tagged
@@ -75,7 +75,7 @@ theorem adjust [DecidableEq K]
       leaves.globalRootPointer before = .ok converted middle)
     (attributes : RelocationByteFold.Attributes source converted)
     (world : TreeRuntimeInput.World middle tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat+1 < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value+1 < 2^64)
     (noRace : middle.dataRace = none)
     (vacant : (extras.get middle.user).allocations.any (fun row => row.1 == id) = false) :
     ∃ global root,
@@ -86,7 +86,7 @@ theorem adjust [DecidableEq K]
       TreeRuntimeInput.World
         (MemoryExtras.putAllocation extras {middle with borrowTracker := some {tracker with global}} id {weakMemory := none})
         {tracker with global} ∧
-      global.nextPointerTag.value.toNat ≤ tracker.global.nextPointerTag.value.toNat+1 := by
+      global.nextPointerTag.value ≤ tracker.global.nextPointerTag.value+1 := by
   obtain ⟨global,root,tagged,initialized,postWorld,cost⟩ := initExtra extras middle id source.byteSize source.align tracker
     world tagRoom noRace vacant
   refine ⟨global,root,tagged,?_,postWorld,cost⟩

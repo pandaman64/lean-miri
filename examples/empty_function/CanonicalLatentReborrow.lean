@@ -12,7 +12,7 @@ set_option backward.dsimp.instances true
 
 private theorem registered_world (machine : ChoiceExecution.S) (tracker : MachineHooks.BorrowState)
     (tag : BorTag) (world : TreeRuntimeInput.World machine tracker)
-    (below : tag.value.toNat < tracker.global.nextPointerTag.value.toNat) :
+    (below : tag.value < tracker.global.nextPointerTag.value) :
     TreeRuntimeInput.World (registeredMachine machine tracker tag) (registeredTracker tracker tag) := by
   refine ⟨rfl,⟨?_,world.globals.rootsBelow⟩,world.liveTrees⟩
   intro row member
@@ -38,7 +38,7 @@ theorem reborrow (s : WholeCall.Static) (p : WholeCall.Packet) (budget : Nat)
     (tape : ChoiceExecution.tapeAccess.get machine = ChoiceExecution.tapeAccess.get p.before.machine)
     (thread : machine.threads.activeThread = p.before.machine.threads.activeThread)
     (world : TreeRuntimeInput.World machine tracker)
-    (tagRoom : tracker.global.nextPointerTag.value.toNat+(resources.budget-1) < 2^64)
+    (tagRoom : tracker.global.nextPointerTag.value+(resources.budget-1) < 2^64)
     (noRace : machine.dataRace = none) (reserved : BorTag) (fence : RootReservedPost.Fence tracker.global reserved)
     (id : AllocId) (source : Allocation CtfeProvenance Unit) (selected : ChoiceAdmission.SelectedId p id)
     (absent : p.before.machine.memory.live[id]? = none)

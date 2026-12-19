@@ -268,7 +268,7 @@ theorem push_actual (s : Static) (metadata : Metadata s) (profile : Profile s)
   have capacity : 0 < s.capacity := by have bound := resources.capacity; omega
   have room : input.tracker.global.nextPointerTag.value < 18446744073709551615 := by
     have bound := resources.tagRoom input.tracker input.world.enabled
-    change input.tracker.global.nextPointerTag.value.toNat < 18446744073709551615
+    change input.tracker.global.nextPointerTag.value < 18446744073709551615
     omega
   let continuation : ReturnContinuation := .goto (some p.returnBlock) p.unwind
   obtain ⟨frame,machine,push,⟨previous,machineEq⟩,tracked,noClocks,body,identity,function,location,

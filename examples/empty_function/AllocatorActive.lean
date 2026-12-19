@@ -14,14 +14,17 @@ theorem of_success {Prov Extra MachineKind : Type}
     (before after : MemoryState Prov Extra MachineKind) (id : AllocId)
     (actual : before.reserveAllocId = (after,.ok id)) : Active before := by
   have result := congrArg Prod.snd actual
+  have nonzero : before.nextAllocId ≠ 0 := by
+    intro zero
+    unfold MemoryState.reserveAllocId at result
+    simp only [Id.run, pure, Pure.pure, zero, Nat.zero_mod, ite_self,
+      AllocId.ofNat] at result
+    repeat' first | (split at result) | (simp_all)
   unfold MemoryState.reserveAllocId at result
-  simp only [Id.run,pure,Pure.pure] at result
+  simp only [Id.run, pure, Pure.pure] at result
   unfold Active
-  repeat' first | (split at result) | (simp_all [AllocId.ofUInt64,Bool.or_eq_false_iff,Bool.and_eq_true])
-
-  all_goals
-    have canonical : ∃ h : before.nextAllocId ≠ 0, (⟨before.nextAllocId,h⟩ : AllocId) = id := by assumption
-    exact canonical.choose
+  repeat' first | (split at result) |
+    (simp_all [Bool.and_eq_true])
 
 open Lean Elab Command in
 run_cmd do

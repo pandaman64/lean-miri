@@ -172,12 +172,26 @@ theorem statementPre_intrinsic
     (onError : StepError → State → Prop) (before : State) :
     CanonicalStepWP.statementPre config limits choice (.Intrinsic intrinsic) post onError before =
       let checked := ExecutionMachine.withValidation config limits
-      evalPre (ExecutionMachine.memoryIntrinsicHooks checked)
-        (fun c operand => OperandMachine.evalOperand (ExecutionMachine.operandHooks checked) c operand none)
-        choice intrinsic
-        (fun _ => InstructionWP.finishStatementResultPre (before.stack.frames.size - 1) post onError)
-        onError before := by
-  simp only [CanonicalStepWP.statementPre, wp_eval]
+      match intrinsic with
+      | .CopyNonOverlapping args =>
+        if ExecutionMachine.deinitEnabled checked && ExecutionMachine.hasMoveCopyArg args then
+          wp (ExecutionMachine.evalCopyNonOverlappingDeinit checked (ExecutionMachine.operandHooks checked)
+            (ExecutionMachine.memoryIntrinsicHooks checked) choice args)
+            (fun _ => InstructionWP.finishStatementResultPre (before.stack.frames.size - 1) post onError)
+            onError before
+        else
+          evalPre (ExecutionMachine.memoryIntrinsicHooks checked)
+            (fun c operand => OperandMachine.evalOperand (ExecutionMachine.operandHooks checked) c operand none)
+            choice (.CopyNonOverlapping args)
+            (fun _ => InstructionWP.finishStatementResultPre (before.stack.frames.size - 1) post onError)
+            onError before
+      | .Assume condition =>
+        evalPre (ExecutionMachine.memoryIntrinsicHooks checked)
+          (fun c operand => OperandMachine.evalOperand (ExecutionMachine.operandHooks checked) c operand none)
+          choice (.Assume condition)
+          (fun _ => InstructionWP.finishStatementResultPre (before.stack.frames.size - 1) post onError)
+          onError before := by
+  cases intrinsic <;> simp only [CanonicalStepWP.statementPre, wp_eval]
 
 end Canonical
 

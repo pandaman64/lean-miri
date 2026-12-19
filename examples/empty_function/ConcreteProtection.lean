@@ -90,7 +90,7 @@ def source (s : Static) := CanonicalDictionaries.pointerSource s.prepared.compil
     have reserve := resources.reserve
     unfold work at reserve
     omega
-  change input.tracker.global.nextPointerTag.value.toNat < 18446744073709551615
+  change input.tracker.global.nextPointerTag.value < 18446744073709551615
   omega
 
 def protectedMachine (machine : MachineHooks.MachineState MiriMemoryKind RootUser)

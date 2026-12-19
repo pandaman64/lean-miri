@@ -62,21 +62,24 @@ def writePre (hooks : PlaceHooks P S C E) (choice : C) (value : Immediate P)
 /-- Lower the typed read after its callback projection has been reduced. -/
 @[miri_initial_wp] theorem actionPre_readImmediate [DecidableEq K] (access : Access)
     (operand : OpTy Provenance) (post : RvalueImmTy Provenance → State → Prop)
-    (onError : StepError → State → Prop) :
+    (onError : StepError → State → Prop) (deinit : access.deinitMovedPlace = false) :
     actionPre (PlaceMachine.readImmediate access operand) post onError =
       fun before => MemoryWP.immediateReadPre access operand before post onError := by
   rw [actionPre_eq_wp]
   exact funext fun before =>
-    propext (MemoryWP.immediateReadPre_iff access operand before post onError).symm
+    propext (MemoryWP.immediateReadPre_iff access operand before post onError deinit).symm
 
 /-- The canonical read callback uses the primitive operand and memory
 dispatcher with exactly the same postconditions. -/
 @[miri_initial_wp, miri_rvalue] theorem actionPre_canonicalRead [DecidableEq K] (config : Config) (limits : ExecutionMachine.Limits)
     (choice : C) (operand : OpTy Provenance)
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     actionPre ((ExecutionMachine.rvalueHooks config limits).readImmediate choice operand) post onError =
       fun before => MemoryWP.immediateReadPre config.access operand before post onError := by
-  rw [canonical_readImmediate, actionPre_readImmediate]
+  rw [canonical_readImmediate, ExecutionMachine.withValidation_access config limits hDeinit,
+    actionPre_readImmediate _ _ _ _ hAccess]
 
 /-- The canonical write callback uses the projection dictionary already
 installed in the execution configuration. -/
@@ -224,14 +227,16 @@ theorem immediateReadPre_scalar [DecidableEq K] (config : Access) (operand : OpT
     (indirect : operand.op = .indirect memory)
     (backend : (localMemoryLayout operand.layout).backendRepr =
       .Scalar (.Initialized (value := primitive) (validRange := validRange)))
-    (width : primitive.size config.runtime = .ok (localMemoryLayout operand.layout).size) :
+    (width : primitive.size config.runtime = .ok (localMemoryLayout operand.layout).size)
+    (deinit : config.deinitMovedPlace = false) :
     MemoryWP.immediateReadPre config operand before post onError =
       checked.pre (fun selected =>
         MemoryWP.resultPre config before
           (scalarReadAfterAccess (localMemoryLayout operand.layout) primitive config.runtime selected)
           (fun value => post ⟨value.value, operand.layout⟩) onError) := by
   apply propext
-  rw [MemoryWP.immediateReadPre_iff, MemoryWP.readImmediate_iff]
+  rw [MemoryWP.immediateReadPre_iff config operand before post onError deinit,
+    MemoryWP.readImmediate_iff config operand post onError before deinit]
   exact MemoryWP.scalarRead_resultPre_iff config operand memory primitive validRange post onError
     before checked indirect backend width
 
@@ -300,10 +305,12 @@ theorem actionPre_scopedWriteLocal [DecidableEq K] (access : ValidityMachine.Acc
 
 @[miri_initial_wp] theorem wp_canonicalRead [DecidableEq K] (config : Config)
     (limits : ExecutionMachine.Limits) (choice : C) (operand : OpTy Provenance)
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (hDeinit : config.deinitMovedPlace = false)
+    (hAccess : config.access.deinitMovedPlace = false) :
     wp ((ExecutionMachine.rvalueHooks config limits).readImmediate choice operand) post onError =
       fun before => MemoryWP.immediateReadPre config.access operand before post onError := by
-  rw [← actionPre_eq_wp, actionPre_canonicalRead]
+  rw [← actionPre_eq_wp, actionPre_canonicalRead config limits choice operand post onError hDeinit hAccess]
 
 @[miri_initial_wp] theorem wp_canonicalWrite [DecidableEq K] (config : Config)
     (limits : ExecutionMachine.Limits) (choice : C) (value : Immediate Provenance)
@@ -344,26 +351,40 @@ def copyNoValidatePre (hooks : PlaceHooks P S C E) (copy : PlaceCopyHooks P S C)
       match copy.hasPadding source.layout with
       | .error error => onError error
       | .ok padding =>
-        let write : ImmediateOrPlace P → S → Prop := fun
-          | .immediate value =>
-            if !source.layout.layout.isSized || !dest.layout.layout.isSized then
-              onError (.invalidProgram "copy immediate is unsized")
-            else if source.layout.layout.size != dest.layout.layout.size then
-              onError (.invalidProgram "copy immediate size mismatch")
-            else if compatible then
-              writeNoValidatePre hooks choice value.value dest post onError
-            else
-              actionPre (forceAllocation hooks choice dest) (fun memory =>
-                actionPre (hooks.writeMemoryNoValidate choice value.value ⟨memory.mplace, source.layout⟩)
-                  post onError) onError
-          | .place memory =>
-            actionPre (forceAllocation hooks choice dest) (fun target =>
-              actionPre (copy.memoryCopy choice ⟨memory.mplace, source.layout⟩ target) post onError) onError
-        if padding then
-          write (match source.op with
-            | .immediate value => .immediate ⟨value, localMemoryLayout source.layout⟩
-            | .indirect mplace => .place ⟨mplace, localMemoryLayout source.layout⟩)
-        else actionPre (copy.readRaw choice source) write onError
+        actionPre hooks.takePendingMoveDeinit (fun shouldDeinit =>
+          let write : ImmediateOrPlace P → S → Prop := fun
+            | .immediate value =>
+              if !source.layout.layout.isSized || !dest.layout.layout.isSized then
+                onError (.invalidProgram "copy immediate is unsized")
+              else if source.layout.layout.size != dest.layout.layout.size then
+                onError (.invalidProgram "copy immediate size mismatch")
+              else
+                let writeDest :=
+                  if compatible then
+                    writeNoValidatePre hooks choice value.value dest post onError
+                  else
+                    actionPre (forceAllocation hooks choice dest) (fun memory =>
+                      actionPre (hooks.writeMemoryNoValidate choice value.value ⟨memory.mplace, source.layout⟩)
+                        post onError) onError
+                if shouldDeinit then
+                  match source.op with
+                  | .indirect mplace =>
+                    actionPre (hooks.writeMemoryNoValidate choice .uninit ⟨mplace, source.layout⟩)
+                      (fun _ => writeDest) onError
+                  | .immediate _ => writeDest
+                else writeDest
+            | .place memory =>
+              actionPre (forceAllocation hooks choice dest) (fun target =>
+                actionPre (copy.memoryCopy choice ⟨memory.mplace, source.layout⟩ target) (fun _ =>
+                  if shouldDeinit then
+                    actionPre (hooks.writeMemoryNoValidate choice .uninit ⟨memory.mplace, source.layout⟩)
+                      post onError
+                  else post ()) onError) onError
+          if padding then
+            write (match source.op with
+              | .immediate value => .immediate ⟨value, localMemoryLayout source.layout⟩
+              | .indirect mplace => .place ⟨mplace, localMemoryLayout source.layout⟩)
+          else actionPre (copy.readRaw choice source) write onError) onError
 
 @[miri_initial_wp, miri_rvalue] theorem actionPre_copyRuntimePlaceNoValidate
     (hooks : PlaceHooks P S C E) (copy : PlaceCopyHooks P S C)
@@ -377,28 +398,36 @@ def copyNoValidatePre (hooks : PlaceHooks P S C E) (copy : PlaceCopyHooks P S C)
   | ok compatible =>
     change actionPre ((pure compatible : PlaceM S Bool) >>= _) post onError = _
     rw [pure_bind, actionPre_ite]
-    split
-    · simp only [actionPre_bind_fun, ite_eq_left ‹_›]
+    by_cases hMismatch : (!compatible && !allowTransmute) = true
+    · simp only [hMismatch, ↓reduceIte, actionPre_bind_fun]
       rfl
-    · simp only [ite_eq_right ‹_›]
+    · simp only [hMismatch]
       cases copy.hasPadding source.layout with
       | error error => rfl
       | ok padding =>
         change actionPre ((pure padding : PlaceM S Bool) >>= _) post onError = _
-        simp only [pure_bind, actionPre_ite, actionPre_bind_fun]
+        rw [pure_bind, actionPre_bind_fun]
+        congr 1
+        funext shouldDeinit
+        simp only [actionPre_ite, actionPre_bind_fun]
         suffices branches : (fun value : ImmediateOrPlace P => actionPre (match value with
             | .immediate value => do
               if !source.layout.layout.isSized || !dest.layout.layout.isSized then
                 throw (.invalidProgram "copy immediate is unsized")
               if source.layout.layout.size != dest.layout.layout.size then
                 throw (.invalidProgram "copy immediate size mismatch")
+              if shouldDeinit then
+                if let .indirect mplace := source.op then
+                  hooks.writeMemoryNoValidate choice .uninit ⟨mplace, source.layout⟩
               if compatible then writePlaceImmediateNoValidate hooks choice value.value dest
               else
                 let memory ← forceAllocation hooks choice dest
                 hooks.writeMemoryNoValidate choice value.value ⟨memory.mplace, source.layout⟩
             | .place memory => do
               let target ← forceAllocation hooks choice dest
-              copy.memoryCopy choice ⟨memory.mplace, source.layout⟩ target) post onError) = _ by
+              copy.memoryCopy choice ⟨memory.mplace, source.layout⟩ target
+              if shouldDeinit then
+                hooks.writeMemoryNoValidate choice .uninit ⟨memory.mplace, source.layout⟩) post onError) = _ by
           split
           case isFalse =>
             exact congrArg (fun success => actionPre (copy.readRaw choice source) success onError) branches
@@ -407,8 +436,30 @@ def copyNoValidatePre (hooks : PlaceHooks P S C E) (copy : PlaceCopyHooks P S C)
         cases value with
         | immediate value =>
           simp only [actionPre_ite, actionPre_bind_fun, actionPre_writePlaceImmediateNoValidate]
-          rfl
-        | place memory => rw [actionPre_bind_fun]
+          split
+          · rfl
+          · split
+            · rfl
+            · cases shouldDeinit <;> simp only [Bool.false_eq_true, ↓reduceIte, pure_bind]
+              cases source.op with
+              | immediate _ =>
+                simp only [pure_bind]
+                cases compatible <;> simp only [Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun,
+                  actionPre_writePlaceImmediateNoValidate] <;> rfl
+              | indirect _ =>
+                simp only [actionPre_bind_fun]
+                congr 1
+                funext _
+                cases compatible <;> simp only [Bool.false_eq_true, ↓reduceIte, actionPre_bind_fun,
+                  actionPre_writePlaceImmediateNoValidate] <;> rfl
+        | place memory =>
+          rw [actionPre_bind_fun]
+          congr 1
+          funext target
+          rw [actionPre_bind_fun]
+          congr 1
+          funext _
+          cases shouldDeinit <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> rfl
 
 /-- Validity runs only after the copy. A type-changing copy validates the
 source layout first, then validates the destination in the resulting state. -/

@@ -7,7 +7,7 @@ identity bridge. Exported compiler function reservations use CTFE_ALLOC_SALT=0. 
 namespace Miri.Input.CompilerFunctionPointers
 open Lean Miri.Memory Miri.Interpreter
 private abbrev FunctionKeyIndex := Std.HashMap (Nat × Nat) (Array Nat)
-private abbrev AllocIdIndex := Std.HashMap UInt64 Bool
+private abbrev AllocIdIndex := Std.HashMap Nat Bool
 abbrev InlineIndex := Std.HashMap Nat (Array (CallInstance × Bool))
 
 private def addFunctionKey (index : FunctionKeyIndex) (callee : CallInstance)

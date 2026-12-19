@@ -156,7 +156,7 @@ theorem allocate (s : Static) (metadata : Metadata s) (capacity : 0 < s.capacity
     have raw := reserve_error s metadata capacity state destination.baseLayout.layout.size destination.baseLayout.layout.align.abi
       bytes created byteBound notNative reserved error current
     exact Or.inl ⟨_,_,typed_error s _ _ _ _ destination.baseSized raw,rfl⟩
-  · obtain ⟨reserved,id,reserveEq,idEq,sameLive,vacantExtras,missing,missingLive⟩ := success
+  · obtain ⟨reserved,id,reserveEq,sameLive,vacantExtras,missing,missingLive⟩ := success
     have current : state.machine.memory.reserveAllocId = (reserved,.ok id) := by rw [memory];exact reserveEq
     have vacant : state.machine.user.payload.payload.user.runtime.extras.allocations.any (fun row => row.1 == id) = false := by
       rw [extras];exact vacantExtras

@@ -49,14 +49,15 @@ theorem scalarLoadFromImage [DecidableEq K] (config : Config)
     (endpoint : range.endExclusive = .ok finish)
     (ordered : range.start.bytes.toNat ≤ finish.bytes.toNat)
     (bound : finish.bytes.toNat ≤ checked.allocation.byteSize.bytes.toNat)
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     MemoryWP.immediateReadPre config operand before post onError =
       CopyLoadObservationWP.selectedScalarImagePre config operand before primitive
         checked.accessHooks checked.rawMemory checked.resolved.allocId checked.resolved.extra
         checked.resolved.offset entry checked.allocation range
         (.ok (image.extract range.start.bytes.toNat finish.bytes.toNat)) post onError := by
   rw [CopyLoadObservationWP.liveScalarLoadPre config operand before place primitive validRange
-    checked entry live indirect backend width aligned range component]
+    checked entry live indirect backend width aligned range component post onError deinit]
   unfold CopyLoadObservationWP.selectedScalarLoadPre
   rw [Allocation.Bridge.getBytesUnchecked_eq_extract _ _ _ _ full endpoint ordered bound]
 
@@ -110,7 +111,8 @@ theorem physicalCopyThenObserve [DecidableEq K] (config : Config)
     (endpoint : range.endExclusive = .ok finish)
     (ordered : range.start.bytes.toNat ≤ finish.bytes.toNat)
     (bound : finish.bytes.toNat ≤ selected.allocation.byteSize.bytes.toNat)
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     CopyMemoryWP.commitPre config destId
       (readEntry.allocation.copyRepeatedly sourceRange destStart 1 pointerSize (sourceId == destId)
         nonoverlap writtenEntry.allocation)
@@ -157,7 +159,7 @@ theorem physicalCopyThenObserve [DecidableEq K] (config : Config)
   change MemoryWP.immediateReadPre config operand after post onError = _
   rw [scalarLoadFromImage config operand after place primitive validRange checked selected
     observedInRaw indirect backend width aligned range component finish image
-    (raw.2.2 ▸ full) endpoint ordered (raw.2.2 ▸ bound), ← raw.1, ← raw.2.2]
+    (raw.2.2 ▸ full) endpoint ordered (raw.2.2 ▸ bound) post onError deinit, ← raw.1, ← raw.2.2]
 
 /-- A physical copy error commits its retained allocation and ends the
 sequence before the observer runs. A missing destination key takes priority

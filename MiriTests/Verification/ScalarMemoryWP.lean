@@ -33,21 +33,24 @@ example [DecidableEq K] (config : Config) (before : State)
       .ok range)
     (width : range.size = Size.ofBytes 1)
     (initialized : reference.allocation.initializationMask.isRangeInitialized range = .ok (.ok ()))
-    (bytes : reference.allocation.getBytesUnchecked range = .ok #[if value then 1 else 0]) :
+    (bytes : reference.allocation.getBytesUnchecked range = .ok #[if value then 1 else 0])
+    (deinit : config.deinitMovedPlace = false) :
     Triple (PlaceMachine.readImmediate config operand) (· = before)
       (fun loaded after => loaded = ⟨.scalar (Scalar.fromBool value), operand.layout⟩ ∧
         after = {before with machine := (config.retainTouched
           {access.hooks.machine with memory := access.memory} access.touched)})
       (fun _ _ => False) := by
   vcgen
-  rename_i state entry
-  subst state
-  rw [immediateReadPre_iff, readImmediate_iff, indirect]
-  rw [scalarRead_eq_afterAccess _ _ ⟨mplace, localMemoryLayout operand.layout⟩
-    _ _ _ _ _ _ (.Int .I8 false) validRange backend primitiveWidth, accessed]
-  have load := readBool_of_bytes reference.allocation config.runtime.base range value width initialized bytes (.inl rfl)
-  simp only [scalarReadAfterAccess_of_read _ (.Int .I8 false) config.runtime _ reference range _ selected component load,
-    Except.mapError, Except.map, resultPre, and_self]
+  · rename_i state entry
+    subst state
+    rw [immediateReadPre_iff config operand before _ _ deinit,
+      readImmediate_iff config operand _ _ before deinit, indirect]
+    rw [scalarRead_eq_afterAccess _ _ ⟨mplace, localMemoryLayout operand.layout⟩
+      _ _ _ _ _ _ (.Int .I8 false) validRange backend primitiveWidth, accessed]
+    have load := readBool_of_bytes reference.allocation config.runtime.base range value width initialized bytes (.inl rfl)
+    simp only [scalarReadAfterAccess_of_read _ (.Int .I8 false) config.runtime _ reference range _ selected component load,
+      Except.mapError, Except.map, resultPre, and_self]
+  · exact deinit
 
 example [DecidableEq K] (config : Config) (before : State)
     (later : MemoryOperandLayout → Bool) (place : MPlaceTy Provenance)
@@ -201,13 +204,14 @@ example [DecidableEq K] (config : Config) (before : State)
       (Size.fromBits config.runtime.base.pointerWidth.bits) = .ok (some pointer.provenance))
     (bytes : reference.allocation.getBytesUnchecked range =
       .ok (scalarBytes config.runtime.base range.size pointer.offset.bytes.toNat))
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     wp (PlaceMachine.readImmediate config operand) post onError before ↔
       post ⟨.scalar (Scalar.fromPointer config.runtime.base pointer), operand.layout⟩
         {before with machine := (config.retainTouched
           {access.hooks.machine with memory := access.memory} access.touched)} := by
   rw [scalarRead_access_iff config before operand mplace (.Pointer addressSpace) validRange access
-    indirect backend primitiveWidth accessed]
+    indirect backend primitiveWidth accessed post onError deinit]
   exact scalarLoad_pointer_resultPre_iff config before _ addressSpace access reference range pointer
     selected component initialized pointerWidth width fits provenance bytes _ onError
 
@@ -273,14 +277,15 @@ example [DecidableEq K] (config : Config) (before : State)
     (component : reference.range.subrange (allocRange Size.ZERO (localMemoryLayout operand.layout).size) =
       .ok range)
     (uninitialized : reference.allocation.initializationMask.isRangeInitialized range = .ok (.error bad))
-    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop) :
+    (post : RvalueImmTy Provenance → State → Prop) (onError : StepError → State → Prop)
+    (deinit : config.deinitMovedPlace = false) :
     wp (PlaceMachine.readImmediate config operand) post onError before ↔
     onError (access.hooks.pendingError.getD
       (config.memoryError (.allocation (.invalidUninitBytes (some ⟨range, bad⟩)))))
       {before with machine := (config.retainTouched
         {access.hooks.machine with memory := access.memory} access.touched)} := by
   rw [scalarRead_access_iff config before operand mplace (.Int .I32 false) validRange access
-    indirect backend primitiveWidth accessed]
+    indirect backend primitiveWidth accessed post onError deinit]
   exact scalarLoad_uninit_resultPre_iff config before _ (.Int .I32 false) access reference range bad
     selected component uninitialized _ onError
 

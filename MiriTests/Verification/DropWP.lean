@@ -65,7 +65,7 @@ example {P S E FnABI ArgABI : Type} (hooks : CallHooks P S C E O X FnABI ArgABI)
     actionPre (Call.initDropInPlaceCall hooks choice budget place original target unwind)
       (fun _ => post) onError before =
       CallWP.dispatchPre hooks choice post onError budget
-        ⟨.Instance concrete, hooks.rustAbi, some abi, #[.Copy arg], false, ret, some target, unwind⟩ ready := by
+        ⟨.Instance concrete, hooks.rustAbi, some abi, #[.Copy arg], false, ret, some target, unwind, #[]⟩ ready := by
   miri_drop_wp
   simp only [actionPre_ok force, actionPre_ok classify, ↓reduceIte, actionPre_ok unpack,
     actionPre_ok resolve, actionPre_ok callABI, actionPre_ok reference, actionPre_ok unitReturn]

@@ -237,6 +237,7 @@ this is used by a client theorem. Address assignment remains the actual call. -/
     ⟨margins.available,margins.nonzero,fun active => ⟨margins.sourceAvailable active,margins.sourceNonzero active⟩⟩
   let id : AllocId := ⟨p.before.machine.memory.nextAllocId,margins.nonzero⟩
   obtain ⟨reserved,actual⟩ := MemoryState.reserve_of_highWater p.before.machine.memory margins.available margins.nonzero
+    (fun _ => by have bound := margins.room; change _ < 2^64; omega)
     margins.sourceAvailable margins.sourceNonzero representation.issued representation.live representation.global representation.dead
   refine ⟨reserved,id,actual,rfl,extras_fresh s p representation margins.nonzero,?_,?_⟩
   · apply Array.find?_eq_none.mpr
@@ -270,7 +271,7 @@ and lookup metadata remain untouched until the new live row is registered. -/
     have reserve := resources.reserve
     unfold work at reserve
     omega
-  change input.tracker.global.nextPointerTag.value.toNat < 18446744073709551615
+  change input.tracker.global.nextPointerTag.value < 18446744073709551615
   omega
 
 end EmptyFunction.ProjectedAllocation
